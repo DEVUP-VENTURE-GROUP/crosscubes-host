@@ -93,25 +93,25 @@ export default function HomePage() {
           the search bar sits across the card's bottom edge. */}
       <section className="full-bleed relative isolate overflow-hidden hero-mesh">
         <div aria-hidden className="cube-grid pointer-events-none absolute inset-0 -z-10 [mask-image:radial-gradient(ellipse_at_top,black_25%,transparent_75%)]" />
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-10 pt-28 sm:px-6 sm:pb-12 sm:pt-32 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-6">
+        <div className="mx-auto grid max-w-7xl items-center gap-6 px-4 pb-6 pt-24 sm:px-6 sm:pb-6 sm:pt-28 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-6">
           <div className="min-w-0">
             <Reveal>
               <LiveCitiesBadge />
-              <h1 className="display mt-6 text-[2.75rem] leading-[0.95] tracking-tight text-white sm:text-6xl lg:text-7xl">
+              <h1 className="display mt-4 text-[2.5rem] leading-[0.95] tracking-tight text-white sm:text-5xl lg:text-6xl">
                 Cars, <span className="text-signal">city</span>
                 <br />
                 by city.
               </h1>
-              <p className="mt-6 max-w-xl text-base leading-relaxed text-white/70 sm:text-lg">
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-white/70">
                 Every car is run by a local CrossCubes team: delivered to your terminal, hotel or door, checked before every trip, and backed by one company in every city.
               </p>
             </Reveal>
           </div>
-          <div className="relative mx-auto hidden w-full max-w-md lg:block">
+          <div className="relative mx-auto hidden w-full max-w-[16rem] lg:block">
             <CubeArt className="w-full" />
           </div>
         </div>
-        <Reveal delay={80} className="relative mx-auto -mt-4 max-w-7xl px-4 pb-14 sm:-mt-8 sm:px-6 sm:pb-20">
+        <Reveal delay={80} className="relative mx-auto max-w-7xl px-4 pb-8 sm:px-6 sm:pb-10">
           <div className="search-halo">
             <SearchBarFields calendarPlacement="overlay" />
           </div>
@@ -119,7 +119,7 @@ export default function HomePage() {
       </section>
 
       {/* ── Body sections ────────────────────────────────────────────────── */}
-      <div className="space-y-20 pb-12 pt-10 sm:space-y-24 sm:pb-16 sm:pt-12">
+      <div className="space-y-20 pb-12 pt-4 sm:space-y-24 sm:pb-16 sm:pt-6">
 
         {/* ── Available vehicles ─────────────────────────────────────────── */}
         <section className="space-y-6">
