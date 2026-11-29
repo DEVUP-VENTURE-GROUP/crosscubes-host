@@ -42,12 +42,35 @@ function tokenHex(token: string): string | undefined {
 
 type Theme = Record<'primary-color' | 'text-color' | 'text-secondary-color' | 'surface-color' | 'card-color' | 'border-color', string | undefined>;
 
-export function WheelbaseListing({ dealerId, rentalId, showDetails = false }: { dealerId: string; rentalId: number; showDetails?: boolean }) {
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// The widget opens with whatever dates are in the page address, so dates the guest searched with go there first.
+function carryDates(from?: string, to?: string) {
+  if (!from || !to || !DAY.test(from) || !DAY.test(to) || to <= from) return;
+  const today = new Date().toLocaleDateString('en-CA');
+  if (from < today) return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('wb_from') || url.searchParams.has('wb_state')) return;
+  url.searchParams.set('wb_from', from);
+  url.searchParams.set('wb_to', to);
+  window.history.replaceState(window.history.state, '', url);
+}
+
+interface Props {
+  dealerId: string;
+  rentalId: number;
+  showDetails?: boolean;
+  from?: string;
+  to?: string;
+}
+
+export function WheelbaseListing({ dealerId, rentalId, showDetails = false, from, to }: Props) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [theme, setTheme] = useState<Theme | null>(null);
 
   useEffect(() => {
     let live = true;
+    carryDates(from, to);
     setTheme({
       'primary-color': tokenHex('--primary'),
       'text-color': tokenHex('--foreground'),
@@ -63,7 +86,7 @@ export function WheelbaseListing({ dealerId, rentalId, showDetails = false }: { 
     return () => {
       live = false;
     };
-  }, []);
+  }, [from, to]);
 
   if (state === 'failed') {
     return (
@@ -86,6 +109,9 @@ export function WheelbaseListing({ dealerId, rentalId, showDetails = false }: { 
         createElement('listing-details', {
           'dealer-id': dealerId,
           'rental-id': String(rentalId),
+          locale: 'en-us',
+          'show-reviews': 'true',
+          'show-discount-code': 'true',
           ...(showDetails ? {} : { 'hide-description': 'true', 'hide-features': 'true' }),
           ...theme,
         })

@@ -323,7 +323,7 @@ export default function VehicleDetailPage() {
     return (
       <div className="space-y-10 pb-20">
         {rentalId && v.bookable !== false ? (
-          <WheelbaseListing dealerId={dealerId} rentalId={rentalId} showDetails />
+          <WheelbaseListing dealerId={dealerId} rentalId={rentalId} showDetails from={searched.fromDate} to={searched.untilDate} />
         ) : (
           <div role="status" className="rounded-lg border border-border bg-card p-6">
             <h1 className="text-xl font-semibold">{v.listing.title}</h1>
