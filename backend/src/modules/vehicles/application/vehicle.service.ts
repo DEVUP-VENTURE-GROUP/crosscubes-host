@@ -11,7 +11,7 @@ import type {
   IVehicleContract,
   VehicleForBooking,
 } from '../../../core/contracts/vehicle.contract';
-import type { CreateVehicleDto } from '../dto/vehicle.schemas';
+import type { CreateVehicleDto, NewVehicle } from '../dto/vehicle.schemas';
 import { vinDecodeService } from './vin-decode.service';
 import { toPublicVehicle } from './vehicle-public';
 import { isInsuredForBooking } from '../../insurance/application/wheelbase-insurance.service';
@@ -123,7 +123,7 @@ async function partnerCarLive(vehicleId: string): Promise<void> {
 }
 
 export class VehicleService implements IVehicleContract {
-  async create(userId: string, dto: CreateVehicleDto): Promise<VehicleDoc> {
+  async create(userId: string, dto: NewVehicle): Promise<VehicleDoc> {
     const host = await hostService.requireHostForUser(userId);
     // Onboarding gate: a host must be reviewed and APPROVED by an admin (which
     // is where their identity/documents are checked) before they can list a

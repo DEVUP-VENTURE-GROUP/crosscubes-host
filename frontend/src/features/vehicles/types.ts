@@ -35,9 +35,9 @@ export interface Vehicle {
   year: number;
   bodyType: string;
   category: string;
-  transmission: 'manual' | 'automatic';
+  transmission?: 'manual' | 'automatic';
   fuelType: 'petrol' | 'diesel' | 'hybrid' | 'ev';
-  seats: number;
+  seats?: number;
   /** How to find the car once you are at the pin. Access code reaches the
    *  guest only after they are on their way. */
   pickup?: { instructions?: string; spotPhotoUrl?: string; accessCode?: string };

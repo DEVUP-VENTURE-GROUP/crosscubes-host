@@ -233,4 +233,6 @@ export const pricingSchema = z.object({
 export const photosSchema = z.object({ photos: z.array(photoSchema).min(1) });
 
 export type CreateVehicleDto = z.infer<typeof createVehicleSchema>;
+// A car added from Wheelbase may arrive without seats or gearbox; hosts always go through createVehicleSchema.
+export type NewVehicle = Omit<CreateVehicleDto, 'seats' | 'transmission'> & Partial<Pick<CreateVehicleDto, 'seats' | 'transmission'>>;
 export type PricingDto = z.infer<typeof pricingSchema>;

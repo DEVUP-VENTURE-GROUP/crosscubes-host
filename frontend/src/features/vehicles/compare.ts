@@ -18,8 +18,8 @@ export const COMPARE_ROWS: { label: string; get: (v: Vehicle) => CompareValue }[
   { label: 'Rating', get: (v) => (v.ratingCount ? { rating: v.ratingAvg, count: v.ratingCount } : { text: 'New', muted: true }) },
   { label: 'Category', get: (v) => (v.category === 'suv' ? { text: 'SUV' } : { text: v.category, capitalize: true }) },
   { label: 'Year', get: (v) => ({ text: String(v.year) }) },
-  { label: 'Seats', get: (v) => ({ text: `${v.seats} seats` }) },
-  { label: 'Transmission', get: (v) => ({ text: v.transmission, capitalize: true }) },
+  { label: 'Seats', get: (v) => ({ text: v.seats ? `${v.seats} seats` : '—' }) },
+  { label: 'Transmission', get: (v) => ({ text: v.transmission ?? '—', capitalize: true }) },
   { label: 'Fuel', get: (v) => ({ text: FUEL_LABEL[v.fuelType] }) },
   { label: 'Instant book', get: (v) => ({ yes: !!v.listing.instantBook }) },
   {

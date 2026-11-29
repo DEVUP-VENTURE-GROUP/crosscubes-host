@@ -49,7 +49,7 @@ export function VehicleCard({ vehicle, className }: { vehicle: Vehicle; classNam
             <VehicleRating vehicle={vehicle} className="mt-0.5 shrink-0 text-xs leading-none" />
           </div>
           <p className="truncate text-label text-muted-foreground">
-            {[vehicle.year, vehicle.location.city, `${vehicle.seats} seats`, vehicle.transmission && vehicle.transmission.charAt(0).toUpperCase() + vehicle.transmission.slice(1)].filter(Boolean).join(' · ')}
+            {[vehicle.year, vehicle.location.city, vehicle.seats && `${vehicle.seats} seats`, vehicle.transmission && vehicle.transmission.charAt(0).toUpperCase() + vehicle.transmission.slice(1)].filter(Boolean).join(' · ')}
           </p>
           {(vehicle.fleetOwned || vehicle.hostIsSuperhost || vehicle.listing.instantBook || hasDelivery || vehicle.fuelType === 'ev') && (
             <div className="flex flex-wrap gap-1.5">

@@ -447,7 +447,7 @@ export default function ManageListingPage() {
           <Row
             icon={<FileText className="h-5 w-5" />}
             title="Details"
-            subtitle={`${v.seats} seats · ${v.transmission} · ${FUEL_LABEL[v.fuelType]}`}
+            subtitle={[v.seats && `${v.seats} seats`, v.transmission, FUEL_LABEL[v.fuelType]].filter(Boolean).join(' · ')}
             value={v.vinVerified ? 'VIN verified' : 'VIN pending'}
             onClick={() => toggle('details')}
           />

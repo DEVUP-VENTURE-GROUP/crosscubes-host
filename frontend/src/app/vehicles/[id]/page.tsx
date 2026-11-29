@@ -486,7 +486,7 @@ export default function VehicleDetailPage() {
             {v.make} {v.model} {v.year}
           </h1>
           <div className="mt-2.5 flex items-center gap-2 text-[17px] font-medium text-foreground">
-            <span className="capitalize text-muted-foreground">{v.bodyType} · {v.transmission}</span>
+            <span className="capitalize text-muted-foreground">{[v.bodyType, v.transmission].filter(Boolean).join(' · ')}</span>
             <span className="text-muted-foreground">·</span>
             <VehicleRating vehicle={v} className="text-[16px]" />
           </div>
@@ -498,10 +498,10 @@ export default function VehicleDetailPage() {
 
         {/* Specs Pills */}
         <div className="flex flex-wrap gap-2.5">
-          <Spec icon={<Users className="h-4 w-4" />} label={`${v.seats} seats`} />
+          {v.seats ? <Spec icon={<Users className="h-4 w-4" />} label={`${v.seats} seats`} /> : null}
           <Spec icon={<DoorOpen className="h-4 w-4" />} label={`${v.specs?.doors || 4} doors`} />
           <Spec icon={<Fuel className="h-4 w-4" />} label={FUEL_LABEL[v.fuelType]} />
-          <Spec icon={<Gauge className="h-4 w-4" />} label={v.transmission} />
+          {v.transmission ? <Spec icon={<Gauge className="h-4 w-4" />} label={v.transmission} /> : null}
         </div>
 
         {/* Great deal - shown only when genuinely below the local median */}

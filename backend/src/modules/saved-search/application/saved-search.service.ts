@@ -115,7 +115,7 @@ function matches(c: SavedSearchDoc['criteria'], v: Record<string, unknown>): boo
   if (c.category && v.category !== c.category) return false;
   if (c.fuelType && v.fuelType !== c.fuelType) return false;
   if (c.transmission && v.transmission !== c.transmission) return false;
-  if (c.seatsMin && (v.seats as number) < c.seatsMin) return false;
+  if (c.seatsMin && ((v.seats as number | undefined) ?? 0) < c.seatsMin) return false;
   if (c.priceMaxCents && (pricing.dailyPrice ?? Infinity) > c.priceMaxCents) return false;
   if (c.instantBook && !listing.instantBook) return false;
   return true;

@@ -102,9 +102,10 @@ export interface VehicleDoc {
   year: number;
   bodyType: string;
   category: string; // economy | luxury | suv | van | sports | ev ...
-  transmission: 'manual' | 'automatic';
+  // Optional only for cars added from Wheelbase whose listing leaves them blank; hosts must still fill them in.
+  transmission?: 'manual' | 'automatic';
   fuelType: 'petrol' | 'diesel' | 'hybrid' | 'ev';
-  seats: number;
+  seats?: number;
   /**
    * How to actually find the car once you are at the pin.
    *
@@ -254,9 +255,9 @@ const schema = new Schema<VehicleDoc>(
     year: { type: Number, required: true },
     bodyType: { type: String, required: true },
     category: { type: String, default: 'economy' },
-    transmission: { type: String, enum: ['manual', 'automatic'], required: true },
+    transmission: { type: String, enum: ['manual', 'automatic'] },
     fuelType: { type: String, enum: ['petrol', 'diesel', 'hybrid', 'ev'], required: true },
-    seats: { type: Number, required: true },
+    seats: { type: Number },
     pickup: {
       instructions: { type: String, maxlength: 600 },
       spotPhotoUrl: { type: String },

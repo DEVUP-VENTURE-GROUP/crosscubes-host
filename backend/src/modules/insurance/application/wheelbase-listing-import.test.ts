@@ -92,13 +92,15 @@ describe('cars come from the Wheelbase account', () => {
       listing(1, {}, { location: { city: 'Denver', state: 'CO', lat: 39.74, lng: -104.99 } }),
       listing(2, {}, { fuelType: undefined, seats: undefined }),
       listing(4, { live: false }),
+      listing(5, { name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!' }),
     ]);
     const r = await wheelbaseInsuranceService.sync(NOW);
     expect(r).toMatchObject({ imported: 0 });
     expect((r as WheelbaseSyncResult).skipped).toEqual([
       { rentalId: 1, name: '2024 Buick Envista', reason: 'Denver is not inside any CrossCubes city' },
-      { rentalId: 2, name: '2024 Buick Envista', reason: 'The Wheelbase listing has no fuel type, seats' },
+      { rentalId: 2, name: '2024 Buick Envista', reason: 'The Wheelbase listing has no fuel type' },
       { rentalId: 4, name: '2024 Buick Envista', reason: 'Hidden or not published in Wheelbase' },
+      { rentalId: 5, name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!', reason: 'Marked as a test car in Wheelbase' },
     ]);
     expect(await WheelbaseImportModel.countDocuments({})).toBe(0);
 
@@ -120,6 +122,19 @@ describe('cars come from the Wheelbase account', () => {
     await VehicleModel.updateOne({ _id: car!._id }, { $set: { deletedAt: new Date() } });
     expect(await wheelbaseInsuranceService.sync(NOW)).toMatchObject({ imported: 0 });
     expect(await VehicleModel.countDocuments({ deletedAt: null })).toBe(0);
+  });
+
+  it('adds a car whose listing leaves seats or gearbox blank, and fills them in once Wheelbase has them', async () => {
+    listings.mockResolvedValue([listing(505012, {}, { seats: 0, transmission: undefined })]);
+    expect(await wheelbaseInsuranceService.sync(NOW)).toMatchObject({ imported: 1 });
+    const car = await carFor(505012);
+    expect(car).toMatchObject({ status: 'listed' });
+    expect(car!.seats).toBeUndefined();
+    expect(car!.transmission).toBeUndefined();
+
+    listings.mockResolvedValue([listing(505012, {}, { seats: 5, transmission: 'automatic' })]);
+    await wheelbaseInsuranceService.sync(NOW);
+    expect(await carFor(505012)).toMatchObject({ seats: 5, transmission: 'automatic' });
   });
 
   it('adds nothing while the switch is off', async () => {
