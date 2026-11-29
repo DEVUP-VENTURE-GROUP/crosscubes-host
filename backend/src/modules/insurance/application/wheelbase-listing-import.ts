@@ -75,9 +75,10 @@ export async function importListing(l: WheelbaseListing, link: WheelbaseLink): P
 }
 
 /** Keeps an imported car's photos, price and words the same as its Wheelbase listing. */
-export function importedContent(car: Pick<VehicleDoc, 'photos' | 'pricing' | 'listing' | 'seats' | 'transmission'>, l: WheelbaseListing): Record<string, unknown> {
+export function importedContent(car: Pick<VehicleDoc, 'photos' | 'pricing' | 'listing' | 'seats' | 'transmission' | 'status'>, l: WheelbaseListing): Record<string, unknown> {
   const d = l.details;
   const set: Record<string, unknown> = {};
+  if (TEST_LISTING.test(l.name) && car.status === 'listed') set.status = 'paused';
   const transmission = transmissionOf(d.transmission);
   if (transmission && transmission !== car.transmission) set.transmission = transmission;
   if (d.seats && d.seats >= 1 && d.seats <= 60 && d.seats !== car.seats) set.seats = Math.round(d.seats);

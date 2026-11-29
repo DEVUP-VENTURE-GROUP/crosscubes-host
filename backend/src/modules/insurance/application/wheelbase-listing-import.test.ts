@@ -137,6 +137,14 @@ describe('cars come from the Wheelbase account', () => {
     expect(await carFor(505012)).toMatchObject({ seats: 5, transmission: 'automatic' });
   });
 
+  it('takes a car off the site when Wheelbase later marks it as a test car', async () => {
+    listings.mockResolvedValue([listing(504956)]);
+    await wheelbaseInsuranceService.sync(NOW);
+    listings.mockResolvedValue([listing(504956, { name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!' })]);
+    await wheelbaseInsuranceService.sync(NOW);
+    expect(await carFor(504956)).toMatchObject({ status: 'paused' });
+  });
+
   it('adds nothing while the switch is off', async () => {
     insuranceCfg = { importListings: false };
     listings.mockResolvedValue([listing(504956)]);
