@@ -40,7 +40,8 @@ function tokenHex(token: string): string | undefined {
   return `#${rgb.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
 }
 
-type Theme = Record<'primary-color' | 'text-color' | 'text-secondary-color' | 'surface-color' | 'card-color' | 'border-color', string | undefined>;
+// Only the brand colour is passed: some Wheelbase panels keep their own light background, so our dark-mode text colours would vanish on them.
+type Theme = Record<'primary-color', string | undefined>;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -73,11 +74,6 @@ export function WheelbaseListing({ dealerId, rentalId, showDetails = false, from
     carryDates(from, to);
     setTheme({
       'primary-color': tokenHex('--primary'),
-      'text-color': tokenHex('--foreground'),
-      'text-secondary-color': tokenHex('--muted-foreground'),
-      'surface-color': tokenHex('--background'),
-      'card-color': tokenHex('--card'),
-      'border-color': tokenHex('--border'),
     });
     loadWidget().then(
       () => live && setState('ready'),
