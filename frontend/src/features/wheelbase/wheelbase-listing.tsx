@@ -40,8 +40,25 @@ function tokenHex(token: string): string | undefined {
   return `#${rgb.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
 }
 
-// Only the brand colour is passed: some Wheelbase panels keep their own light background, so our dark-mode text colours would vanish on them.
-type Theme = Record<'primary-color', string | undefined>;
+type Theme = Record<'primary-color' | 'text-color' | 'text-secondary-color' | 'surface-color' | 'card-color' | 'border-color', string | undefined>;
+
+// Wheelbase's info notice (the returning-guest box) keeps a fixed light background, so its text is pinned dark there.
+const FIX_ID = 'cc-wb-fix';
+const FIX_CSS = '[role="alert"].bf-GzaDT, [role="alert"].bf-GzaDT * { color: #1f2937 !important; }';
+
+function fixShadowStyles() {
+  const roots = [
+    ...Array.from(document.querySelectorAll('listing-details')).map((el) => el.shadowRoot),
+    ...Array.from(document.querySelectorAll('[data-wb-widget-portal]')).map((el) => el.shadowRoot),
+  ];
+  for (const root of roots) {
+    if (!root || root.getElementById(FIX_ID)) continue;
+    const style = document.createElement('style');
+    style.id = FIX_ID;
+    style.textContent = FIX_CSS;
+    root.appendChild(style);
+  }
+}
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -74,6 +91,11 @@ export function WheelbaseListing({ dealerId, rentalId, showDetails = false, from
     carryDates(from, to);
     setTheme({
       'primary-color': tokenHex('--primary'),
+      'text-color': tokenHex('--foreground'),
+      'text-secondary-color': tokenHex('--muted-foreground'),
+      'surface-color': tokenHex('--background'),
+      'card-color': tokenHex('--card'),
+      'border-color': tokenHex('--border'),
     });
     loadWidget().then(
       () => live && setState('ready'),
@@ -83,6 +105,14 @@ export function WheelbaseListing({ dealerId, rentalId, showDetails = false, from
       live = false;
     };
   }, [from, to]);
+
+  useEffect(() => {
+    if (state !== 'ready') return;
+    fixShadowStyles();
+    const watch = new MutationObserver(fixShadowStyles);
+    watch.observe(document.body, { childList: true });
+    return () => watch.disconnect();
+  }, [state]);
 
   if (state === 'failed') {
     return (
