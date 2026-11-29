@@ -70,8 +70,8 @@ export default function CarInsurancePage() {
     onSuccess: (r) => {
       refresh();
       if ('error' in r) toast({ tone: 'error', title: 'Wheelbase didn’t answer', description: 'Each car keeps its last known insurance. Try again in a few minutes.' });
-      else if ('skipped' in r) toast({ tone: 'error', title: 'Add the Wheelbase account number first' });
-      else toast({ tone: 'success', title: 'Read from Wheelbase', description: `${r.listings} listings, ${r.updated} cars refreshed.` });
+      else if (r.skipped === 'no_dealer') toast({ tone: 'error', title: 'Add the Wheelbase account number first' });
+      else toast({ tone: 'success', title: 'Read from Wheelbase', description: `${r.listings} listings, ${r.updated} cars refreshed, ${r.imported ?? 0} added, ${r.skipped?.length ?? 0} not added yet.` });
     },
     onError: (e) => toast({ tone: 'error', title: fail(e, 'We couldn’t read Wheelbase just now.') }),
   });
