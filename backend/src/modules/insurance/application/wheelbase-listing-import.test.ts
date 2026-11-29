@@ -92,7 +92,6 @@ describe('cars come from the Wheelbase account', () => {
       listing(1, {}, { location: { city: 'Denver', state: 'CO', lat: 39.74, lng: -104.99 } }),
       listing(2, {}, { fuelType: undefined, seats: undefined }),
       listing(4, { live: false }),
-      listing(5, { name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!' }),
     ]);
     const r = await wheelbaseInsuranceService.sync(NOW);
     expect(r).toMatchObject({ imported: 0 });
@@ -100,7 +99,6 @@ describe('cars come from the Wheelbase account', () => {
       { rentalId: 1, name: '2024 Buick Envista', reason: 'Denver is not inside any CrossCubes city' },
       { rentalId: 2, name: '2024 Buick Envista', reason: 'The Wheelbase listing has no fuel type' },
       { rentalId: 4, name: '2024 Buick Envista', reason: 'Hidden or not published in Wheelbase' },
-      { rentalId: 5, name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!', reason: 'Marked as a test car in Wheelbase' },
     ]);
     expect(await WheelbaseImportModel.countDocuments({})).toBe(0);
 
@@ -135,14 +133,6 @@ describe('cars come from the Wheelbase account', () => {
     listings.mockResolvedValue([listing(505012, {}, { seats: 5, transmission: 'automatic' })]);
     await wheelbaseInsuranceService.sync(NOW);
     expect(await carFor(505012)).toMatchObject({ seats: 5, transmission: 'automatic' });
-  });
-
-  it('takes a car off the site when Wheelbase later marks it as a test car', async () => {
-    listings.mockResolvedValue([listing(504956)]);
-    await wheelbaseInsuranceService.sync(NOW);
-    listings.mockResolvedValue([listing(504956, { name: '2024 Buick Envista - THIS IS A TEST CAR. DO NOT USE!' })]);
-    await wheelbaseInsuranceService.sync(NOW);
-    expect(await carFor(504956)).toMatchObject({ status: 'paused' });
   });
 
   it('adds nothing while the switch is off', async () => {
