@@ -59,7 +59,7 @@ export function useMyVehicles(enabled: boolean) {
 export function useTrending(lng?: number, lat?: number) {
   return useQuery({
     queryKey: ['trending', lng ?? null, lat ?? null],
-    queryFn: () => vehicleApi.search({ lng: lng!, lat: lat!, radiusKm: 60, sort: 'trending', limit: 8 }),
+    queryFn: () => vehicleApi.search({ lng: lng!, lat: lat!, radiusKm: 60, sort: 'trending', limit: 50 }),
     // The origin comes from live facets, so it is undefined on first paint -
     // firing then would search 0,0 (the Atlantic) and render an empty state.
     enabled: lng !== undefined && lat !== undefined,

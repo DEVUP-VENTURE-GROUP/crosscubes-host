@@ -161,7 +161,7 @@ export default function HomePage() {
             <>
               {/* Phones: one car at a time, swiped sideways. Tablet and up: a grid. */}
               <div className="hide-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 sm:grid sm:grid-cols-2 sm:gap-6 sm:pb-0 lg:grid-cols-4">
-                {trending.data.slice(0, 4).map((v) => (
+                {trending.data.map((v) => (
                   <VehicleCard key={v._id} vehicle={v} className="w-[85vw] shrink-0 snap-center sm:w-auto" />
                 ))}
               </div>
