@@ -177,6 +177,21 @@ const splitName = (u: { name?: string; firstName?: string; lastName?: string }) 
 
 const OPEN_STATES = ['pending', 'active'] as const;
 
+type WbTime = { value: string; display: string } | string | null | undefined;
+const timeText = (t: WbTime): string | null => (!t ? null : typeof t === 'string' ? t : t.display || t.value || null);
+
+/** Pickup hours as plain text per day, only for days the dealer actually set; null when none are set. */
+export function pickupHours(hours: Record<string, { closed: boolean; open: WbTime; close: WbTime }> | undefined): Record<string, { closed: boolean; open: string | null; close: string | null }> | null {
+  if (!hours) return null;
+  const out: Record<string, { closed: boolean; open: string | null; close: string | null }> = {};
+  for (const [day, h] of Object.entries(hours)) {
+    const open = timeText(h?.open);
+    const close = timeText(h?.close);
+    if (h?.closed || (open && close)) out[day.toLowerCase()] = { closed: !!h?.closed, open, close };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 const GUEST_DOCS = new Map([
   ['receipt', 'Receipt'],
   ['contract', 'Rental agreement'],
@@ -252,7 +267,7 @@ export const wheelbaseBookingService = {
         instantBook: listing.instant_book === true,
         rating: listing.rating ?? null,
         reviewsCount: listing.reviews_count ?? 0,
-        pickup: listing.location ? { name: listing.location.name, city: listing.location.city, state: listing.location.state, hours: place?.hours?.pickup ?? null } : null,
+        pickup: listing.location ? { name: listing.location.name, city: listing.location.city, state: listing.location.state, hours: pickupHours(place?.hours?.pickup) } : null,
         unavailable: availability.unavailable.map((u) => ({ start: u.start_date.slice(0, 10), end: u.end_date.slice(0, 10) })),
       };
     } catch (err) {

@@ -23,7 +23,7 @@ const emitted: { name: string; payload: unknown }[] = [];
 jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id: string, payload: unknown) => emitted.push({ name, payload }) }));
 
 import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
-import { wheelbaseBookingService } from './wheelbase-booking.service';
+import { wheelbaseBookingService, pickupHours } from './wheelbase-booking.service';
 import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
 import { AvailabilityModel } from '../../availability/infrastructure/availability.model';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
@@ -277,6 +277,18 @@ describe('what Wheelbase offers on a car', () => {
     expect(api.quote).toHaveBeenCalledWith(expect.objectContaining({ delivery: { address: { ...delivery.address, country: 'US' } } }));
     await wheelbaseBookingService.book(guestId, { ...trip, delivery });
     expect(api.createBooking.mock.calls[0][0]).toMatchObject({ delivery: { address: { zip: '75201', country: 'US' } } });
+  });
+});
+
+describe('pickup hours', () => {
+  it('turns Wheelbase’s time objects into text and leaves out days with no hours', () => {
+    expect(pickupHours({
+      monday: { closed: false, open: { value: '07:00', display: '7:00 AM' }, close: { value: '19:00', display: '7:00 PM' } },
+      tuesday: { closed: false, open: null, close: null },
+      sunday: { closed: true, open: null, close: null },
+    })).toEqual({ monday: { closed: false, open: '7:00 AM', close: '7:00 PM' }, sunday: { closed: true, open: null, close: null } });
+    expect(pickupHours({ monday: { closed: false, open: null, close: null } })).toBeNull();
+    expect(pickupHours(undefined)).toBeNull();
   });
 });
 

@@ -13,10 +13,6 @@ import { WheelbaseBookPanel } from './wheelbase-book-panel';
 import { wheelbaseApi, type WbCarOptions } from './api';
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-const clock = (t: string) => {
-  const [h, m] = t.split(':').map(Number);
-  return new Date(2000, 0, 1, h, m || 0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-};
 
 /** Pickup hours as Wheelbase lists them, one line per day that has them; nothing when none are set. */
 function hoursText(hours: NonNullable<WbCarOptions['pickup']>['hours']): string[] {
@@ -24,7 +20,7 @@ function hoursText(hours: NonNullable<WbCarOptions['pickup']>['hours']): string[
   return DAYS.filter((d) => hours[d]).map((d) => {
     const h = hours[d];
     const name = d[0].toUpperCase() + d.slice(1, 3);
-    return h.closed ? `${name}: closed` : h.open && h.close ? `${name}: ${clock(h.open)} – ${clock(h.close)}` : '';
+    return h.closed ? `${name}: closed` : typeof h.open === 'string' && typeof h.close === 'string' ? `${name}: ${h.open} – ${h.close}` : '';
   }).filter(Boolean);
 }
 

@@ -103,7 +103,8 @@ export interface WbLocation {
   id: number;
   name: string;
   address: { city: string; state: string };
-  hours?: { pickup?: Record<string, { closed: boolean; open: string | null; close: string | null }> };
+  /** Times come as { value: "07:00", display: "7:00 AM" }; null when the dealer set none for that day. */
+  hours?: { pickup?: Record<string, { closed: boolean; open: { value: string; display: string } | string | null; close: { value: string; display: string } | string | null }> };
 }
 
 export interface WbDelivery {
