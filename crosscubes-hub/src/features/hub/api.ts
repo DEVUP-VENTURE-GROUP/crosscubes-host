@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api/client';
 import type { DeliverySpot, DocumentKind, HubPayout, HubStatus } from '@/features/hubs/types';
 import type { InsuranceStatus } from '@/features/insurance/labels';
@@ -36,7 +36,22 @@ export interface MyHubWheelbaseBooking {
   amountCents?: number;
   currency: string;
   renterName?: string;
+  listingName?: string;
+  userId?: string;
+  money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
 }
+
+export type WheelbaseAction = 'approve' | 'decline' | 'cancel';
+
+/** Approve, decline or cancel one of the city's Wheelbase bookings; Wheelbase emails the guest. */
+export const useWheelbaseBookingAction = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; action: WheelbaseAction; reason?: string }) =>
+      api.post<{ status: string; state: string }>(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(v.id)}/${v.action}`, v.reason ? { reason: v.reason } : {}),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['my-hub-wheelbase-bookings'] }),
+  });
+};
 
 export const useMyHubWheelbaseBookings = () =>
   useQuery({ queryKey: ['my-hub-wheelbase-bookings'], queryFn: () => api.get<MyHubWheelbaseBooking[]>('/ioc/hub/wheelbase-bookings') });

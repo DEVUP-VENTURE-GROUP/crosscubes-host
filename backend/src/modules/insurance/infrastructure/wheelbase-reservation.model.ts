@@ -11,6 +11,8 @@ export interface WheelbaseMoney {
   totalCents: number;
   paidCents?: number;
   balanceCents?: number;
+  /** Money Wheelbase has returned to the guest so far. */
+  refundedCents?: number;
 }
 
 export interface WheelbaseReservationDoc {
@@ -70,6 +72,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
       totalCents: Number,
       paidCents: Number,
       balanceCents: Number,
+      refundedCents: Number,
     },
   },
   { timestamps: true, _id: false, collection: 'wheelbase_reservations' },

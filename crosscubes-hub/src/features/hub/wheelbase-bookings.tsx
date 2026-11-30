@@ -1,0 +1,105 @@
+'use client';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ErrorState } from '@/components/ui/states';
+import { useConfirm } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast';
+import { ApiError } from '@/lib/api/types';
+import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates } from '@/features/insurance/labels';
+import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+
+const isDraft = (b: MyHubWheelbaseBooking) => b.state === 'pending' && /draft/i.test(b.status);
+
+const COPY: Record<WheelbaseAction, { title: string; label: string; done: string; destructive: boolean; detail: string }> = {
+  approve: { title: 'Approve this request?', label: 'Approve', done: 'Approved', destructive: false, detail: 'Wheelbase emails the guest to pay and sign.' },
+  decline: { title: 'Decline this request?', label: 'Decline', done: 'Declined', destructive: true, detail: 'Wheelbase tells the guest it was declined.' },
+  cancel: { title: 'Cancel this trip?', label: 'Cancel trip', done: 'Cancelled', destructive: true, detail: 'Wheelbase applies the car’s cancellation policy to any refund and emails the guest.' },
+};
+
+/** The city's Wheelbase bookings: the hub answers requests and cancels trips here. */
+export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string) => string | undefined }) {
+  const q = useMyHubWheelbaseBookings();
+  const act = useWheelbaseBookingAction();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const waiting = q.data?.filter((b) => b.state === 'pending' && !isDraft(b)).length ?? 0;
+
+  const ask = async (b: MyHubWheelbaseBooking, action: WheelbaseAction) => {
+    const c = COPY[action];
+    const { ok, reason } = await confirm({
+      title: c.title,
+      description: `${b.renterName || 'The guest'}, ${reservationDates(b.period.start, b.period.end)}. ${c.detail}`,
+      confirmLabel: c.label,
+      cancelLabel: 'Keep it',
+      tone: c.destructive ? 'destructive' : 'default',
+      reason: action === 'approve' ? undefined : { label: 'Note to the guest (optional)' },
+    });
+    if (!ok) return;
+    act.mutate(
+      { id: b._id, action, reason: reason.trim() || undefined },
+      {
+        onSuccess: () => toast({ tone: 'success', title: c.done, description: 'Wheelbase has emailed the guest.' }),
+        onError: (e) => toast({ tone: 'error', title: 'Wheelbase said no', description: e instanceof ApiError ? e.message : 'Try again, or use the Wheelbase dashboard.' }),
+      },
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader><CardTitle>Wheelbase bookings</CardTitle></CardHeader>
+      <CardContent>
+        {q.isLoading ? (
+          <Skeleton className="h-24 w-full" />
+        ) : q.isError ? (
+          <ErrorState message="We couldn’t load your Wheelbase bookings." retry={() => void q.refetch()} />
+        ) : !q.data?.length ? (
+          <p className="text-sm text-muted-foreground">No Wheelbase bookings yet. Trips guests book on your cars appear here on their own.</p>
+        ) : (
+          <>
+            <p className="pb-2 text-sm text-muted-foreground">Guests book on CrossCubes and pay through Wheelbase, which insures every trip. Approved trips block the car’s dates and count in your monthly statement once they end.</p>
+            {waiting > 0 && (
+              <p role="status" className="pb-3 text-sm font-medium text-warning">
+                {waiting} request{waiting === 1 ? '' : 's'} waiting for your answer. Wheelbase lets unanswered requests expire.
+              </p>
+            )}
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {q.data.map((b) => {
+                const m = b.money;
+                const busy = act.isPending && act.variables?.id === b._id;
+                return (
+                  <li key={b._id} className="flex flex-wrap items-center gap-3 p-3 text-sm">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">
+                        {carName(b.vehicleId) ?? b.listingName ?? 'Car'}
+                        {b.renterName ? <span className="text-muted-foreground"> · {b.renterName}</span> : null}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground tabular-nums">
+                        {reservationDates(b.period.start, b.period.end)} · {reservationAmount(m?.totalCents ?? b.amountCents, b.currency)}
+                        {m?.paidCents ? ` · paid ${reservationAmount(m.paidCents, b.currency)}` : ''}
+                        {m?.refundedCents ? ` · refunded ${reservationAmount(m.refundedCents, b.currency)}` : ''}
+                        {b.userId ? ' · booked on CrossCubes' : ''} · #{b._id}
+                      </span>
+                    </span>
+                    {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
+                    {b.state === 'pending' && !isDraft(b) && (
+                      <span className="flex gap-2">
+                        <Button size="sm" loading={busy} onClick={() => void ask(b, 'approve')}>Approve</Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void ask(b, 'decline')}>Decline</Button>
+                      </span>
+                    )}
+                    {b.state === 'active' && (
+                      <Button size="sm" variant="ghost" loading={busy} onClick={() => void ask(b, 'cancel')}>Cancel</Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

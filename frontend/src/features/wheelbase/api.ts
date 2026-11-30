@@ -72,7 +72,7 @@ export interface WbTrip {
   /** Wheelbase opened checkout but the guest has not submitted it yet. */
   checkoutOpen: boolean;
   currency: string;
-  money: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number } | null;
+  money: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number } | null;
   canPay: boolean;
 }
 

@@ -109,6 +109,7 @@ export const wheelbaseReservationService = {
     if (fresh && state === 'pending' && !isDraft(input.status) && (!existing || isDraft(existing.status))) {
       emit(EVENTS.WHEELBASE_REQUEST_RECEIVED, input.reservationId, {
         reservationId: input.reservationId,
+        hubId: vehicle?.hubId,
         car: extra.listingName ?? (vehicle ? [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') : `listing ${rentalId}`),
         from: input.from.toISOString().slice(0, 10),
         to: input.to.toISOString().slice(0, 10),

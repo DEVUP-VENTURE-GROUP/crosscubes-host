@@ -112,6 +112,16 @@ export interface WbDelivery {
   comment?: string;
 }
 
+export interface WbPaymentEntry {
+  id: number;
+  scheduled: boolean;
+  type: string;
+  status: string;
+  amount: Money;
+  refunded?: Money;
+  original_payment_id?: number | null;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -228,17 +238,18 @@ async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, opts: Cal
 const PAGE_SIZE = 150;
 
 export const wheelbaseApi = {
-  /** Bookings on the dealer's cars, newest first; stops after `maxPages` so a huge account cannot run away. */
-  async listBookings(maxPages = 20): Promise<WbBooking[]> {
+  /** Bookings on the dealer's cars, newest first, optionally only those starting on or after a day; capped at `maxPages`. */
+  async listBookings(opts: { startFrom?: string; maxPages?: number } = {}): Promise<WbBooking[]> {
     const out: WbBooking[] = [];
-    for (let page = 1; page <= maxPages; page++) {
-      const r = await call<{ data: WbBooking[] }>('GET', '/v1/bookings', { query: { page, page_size: PAGE_SIZE } });
+    for (let page = 1; page <= (opts.maxPages ?? 20); page++) {
+      const r = await call<{ data: WbBooking[] }>('GET', '/v1/bookings', { query: { page, page_size: PAGE_SIZE, start_date_from: opts.startFrom } });
       out.push(...r.data);
       if (r.data.length < PAGE_SIZE) break;
     }
     return out;
   },
   getBooking: (id: number) => call<WbBooking>('GET', `/v1/bookings/${id}`),
+  payments: async (id: number) => (await call<{ payments: WbPaymentEntry[] }>('GET', `/v1/bookings/${id}/payments`)).payments,
   availability: (listingId: number, from: string, to: string) =>
     call<{ unavailable: { start_date: string; end_date: string }[] }>('GET', `/v1/listings/${listingId}/availability`, { query: { from, to } }),
   insuranceOptions: async (listingId: number) => (await call<{ data: WbInsuranceOption[] }>('GET', `/v1/listings/${listingId}/insurance-options`)).data,

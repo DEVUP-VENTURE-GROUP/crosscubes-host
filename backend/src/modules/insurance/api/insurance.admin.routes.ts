@@ -6,7 +6,6 @@ import { asyncHandler } from '../../../shared/middleware/async-handler';
 import { sendSuccess } from '../../../shared/http/api-response';
 import { wheelbaseReservationService } from '../application/wheelbase-reservation.service';
 import { wheelbaseInsuranceService } from '../application/wheelbase-insurance.service';
-import { wheelbaseBookingService } from '../application/wheelbase-booking.service';
 
 const router = Router();
 
@@ -21,7 +20,7 @@ router.get(
   }),
 );
 
-/** Wheelbase bookings and requests read from the API, newest pickup first; optionally one city's. */
+/** Wheelbase bookings and requests read from the API, newest pickup first; optionally one city's. Read-only: each city answers its own. */
 router.get(
   '/insurance/wheelbase/reservations',
   authorize('admin:read'),
@@ -29,19 +28,6 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     sendSuccess(res, await wheelbaseReservationService.list({ hubId: req.query.hubId as string | undefined, limit: 200 }));
-  }),
-);
-
-/** Approve, decline or cancel a Wheelbase booking; Wheelbase emails the guest. */
-router.post(
-  '/insurance/wheelbase/reservations/:id/:action',
-  authorize('booking:manage'),
-  validate({
-    params: z.object({ id: z.string().regex(/^\d{1,20}$/), action: z.enum(['approve', 'decline', 'cancel']) }),
-    body: z.object({ reason: z.string().trim().max(500).optional() }),
-  }),
-  asyncHandler(async (req, res) => {
-    sendSuccess(res, await wheelbaseBookingService.act(req.params.id, req.params.action as 'approve' | 'decline' | 'cancel', req.body.reason));
   }),
 );
 

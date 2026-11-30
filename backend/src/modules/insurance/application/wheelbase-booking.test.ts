@@ -13,6 +13,7 @@ const api = {
   listing: jest.fn(),
   locations: jest.fn(),
   documents: jest.fn(),
+  payments: jest.fn(),
 };
 let configured = true;
 jest.mock('../infrastructure/wheelbase-api.client', () => {
@@ -23,7 +24,8 @@ const emitted: { name: string; payload: unknown }[] = [];
 jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id: string, payload: unknown) => emitted.push({ name, payload }) }));
 
 import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
-import { wheelbaseBookingService, pickupHours } from './wheelbase-booking.service';
+import { wheelbaseBookingService, pickupHours, refundedCents } from './wheelbase-booking.service';
+import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
 import { AvailabilityModel } from '../../availability/infrastructure/availability.model';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
@@ -113,7 +115,7 @@ describe('reading bookings from the Wheelbase API', () => {
       booking({ id: 2, status: 'imminent', start_date: '2026-12-20', end_date: '2026-12-21' }),
       booking({ id: 3, status: 'renter_withdrew' }),
     ]);
-    expect(await wheelbaseBookingService.syncBookings(NOW)).toEqual({ bookings: 3, changed: 3 });
+    expect(await wheelbaseBookingService.syncBookings(NOW)).toEqual({ bookings: 3, changed: 3, full: true });
 
     expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'pending', vehicleId: 'car-1', renterName: 'Ana Perez', source: 'api', money: { subtotalCents: 20000, totalCents: 22000, balanceCents: 22000 } });
     expect(await WheelbaseReservationModel.findById('2').lean()).toMatchObject({ state: 'active', amountCents: 20000 });
@@ -154,6 +156,44 @@ describe('reading bookings from the Wheelbase API', () => {
     configured = false;
     expect(await wheelbaseBookingService.syncBookings(NOW)).toBeNull();
     expect(api.listBookings).not.toHaveBeenCalled();
+  });
+});
+
+describe('reading at scale', () => {
+  it('reads every booking once a day and only recent ones in between, skipping unchanged rows', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1 })]);
+    expect(await wheelbaseBookingService.syncBookings(NOW)).toMatchObject({ full: true, changed: 1 });
+    expect(api.listBookings).toHaveBeenLastCalledWith({ maxPages: 200 });
+
+    const later = new Date(NOW.getTime() + 10 * 60_000);
+    expect(await wheelbaseBookingService.syncBookings(later)).toMatchObject({ full: false, changed: 0 });
+    expect(api.listBookings).toHaveBeenLastCalledWith({ startFrom: '2026-10-02' });
+    expect(await WheelbaseSyncStateModel.findById('wheelbase').lean()).toMatchObject({ lastBookingsFullAt: NOW });
+  });
+
+  it('asks for payments only for changed bookings that have money on them, and keeps the refund', async () => {
+    api.listBookings.mockResolvedValue([
+      booking({ id: 1, status: 'imminent', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } }),
+      booking({ id: 2, status: 'negotiating' }),
+    ]);
+    api.payments.mockResolvedValue([{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(0) }]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(api.payments).toHaveBeenCalledTimes(1);
+    expect(api.payments).toHaveBeenCalledWith(1);
+
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'cancelled_renter', updated_at: '2026-12-02T10:00:00Z', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } })]);
+    api.payments.mockResolvedValue([{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(15000) }]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'cancelled', money: { paidCents: 22000, refundedCents: 15000 } });
+  });
+
+  it('adds up refunds from charges, or else from settled refund entries', () => {
+    expect(refundedCents([{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(100), refunded: money(40) }])).toBe(40);
+    expect(refundedCents([
+      { id: 2, scheduled: false, type: 'refund', status: 'completed', amount: money(30) },
+      { id: 3, scheduled: true, type: 'refund', status: 'scheduled', amount: money(99) },
+    ])).toBe(30);
+    expect(refundedCents([])).toBe(0);
   });
 });
 
@@ -337,6 +377,16 @@ describe('staff answering a request', () => {
     expect(await wheelbaseBookingService.act('17000001', 'approve')).toEqual({ reservationId: '17000001', status: 'approved', state: 'active' });
     expect(api.transition).toHaveBeenCalledWith(17000001, 'approve', { notify: true });
     expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ state: 'active' });
+  });
+
+  it('lets a city answer only its own bookings', async () => {
+    api.listBookings.mockResolvedValue([booking()]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    await expect(wheelbaseBookingService.act('17000001', 'approve', undefined, { hubId: 'dal' })).rejects.toThrow('not found');
+    expect(api.transition).not.toHaveBeenCalled();
+    api.transition.mockResolvedValue(booking({ status: 'approved' }));
+    api.getBooking.mockResolvedValue(booking({ status: 'approved', updated_at: '2026-12-01T16:00:00Z' }));
+    expect(await wheelbaseBookingService.act('17000001', 'approve', undefined, { hubId: 'hou' })).toMatchObject({ state: 'active' });
   });
 
   it('will not approve a trip that is already approved', async () => {

@@ -232,73 +232,31 @@ export default function CarInsurancePage() {
 }
 
 function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarRow[] }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const confirm = useConfirm();
   const q = useQuery({ queryKey: ['wheelbase-reservations', hubId], queryFn: () => adminApi.wheelbaseReservations(hubId || undefined) });
   const carName = useMemo(() => new Map(cars.map((c) => [c._id, c.name])), [cars]);
   const isDraft = (r: WheelbaseReservationRow) => r.state === 'pending' && /draft/i.test(r.status);
   const waiting = q.data?.filter((r) => r.state === 'pending' && !isDraft(r)).length ?? 0;
-
-  const act = useMutation({
-    mutationFn: (v: { id: string; action: 'approve' | 'decline' | 'cancel'; reason?: string }) => adminApi.wheelbaseAct(v.id, v.action, v.reason),
-    onSuccess: (_r, v) => {
-      void qc.invalidateQueries({ queryKey: ['wheelbase-reservations'] });
-      toast({ tone: 'success', title: v.action === 'approve' ? 'Approved' : v.action === 'decline' ? 'Declined' : 'Cancelled', description: 'Wheelbase has emailed the guest.' });
-    },
-    onError: (e) => toast({ tone: 'error', title: 'Wheelbase said no', description: fail(e, 'The booking couldn’t be changed. Try again or use the Wheelbase dashboard.') }),
-  });
-
-  const ask = async (r: WheelbaseReservationRow, action: 'approve' | 'decline' | 'cancel') => {
-    const who = r.renterName || 'the guest';
-    const when = reservationDates(r.period.start, r.period.end);
-    const copy = {
-      approve: { title: 'Approve this request?', description: `${who}, ${when}. Wheelbase emails them to pay and sign.`, confirmLabel: 'Approve', tone: 'default' as const },
-      decline: { title: 'Decline this request?', description: `${who}, ${when}. Wheelbase tells them it was declined.`, confirmLabel: 'Decline', tone: 'destructive' as const },
-      cancel: { title: 'Cancel this booking?', description: `${who}, ${when}. Wheelbase applies the car’s cancellation policy to any refund.`, confirmLabel: 'Cancel booking', tone: 'destructive' as const },
-    }[action];
-    const { ok, reason } = await confirm({ ...copy, cancelLabel: 'Keep it', reason: action === 'approve' ? undefined : { label: 'Note to the guest (optional)' } });
-    if (ok) act.mutate({ id: r._id, action, reason: reason.trim() || undefined });
-  };
-
   const total = (r: WheelbaseReservationRow) => r.money?.totalCents ?? r.amountCents;
-  const busy = (id: string) => act.isPending && act.variables?.id === id;
+  const money = (cents: number | undefined, r: WheelbaseReservationRow) => (cents ? reservationAmount(cents, r.currency) : '–');
+
   const columns: Column<WheelbaseReservationRow>[] = [
     { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? r.listingName ?? 'Car' : <span className="text-warning">{r.listingName ?? `Listing ${r.rentalId}`} not linked</span>) },
     { header: 'Dates', cell: (r) => reservationDates(r.period.start, r.period.end), sortValue: (r) => r.period.start },
     { header: 'Guest', cell: (r) => <span>{r.renterName || '–'}{r.userId ? <span className="block text-xs text-muted-foreground">Booked on CrossCubes</span> : null}</span>, hideOnMobile: true },
     { header: 'Status', cell: (r) => (isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>), sortValue: (r) => r.state },
     { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
-    {
-      header: 'Paid',
-      numeric: true,
-      hideOnMobile: true,
-      cell: (r) => (r.money?.paidCents !== undefined ? reservationAmount(r.money.paidCents, r.currency) : '–'),
-    },
+    { header: 'Paid', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.paidCents, r), sortValue: (r) => r.money?.paidCents ?? 0 },
+    { header: 'Refunded', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.refundedCents, r), sortValue: (r) => r.money?.refundedCents ?? 0 },
     { header: 'Wheelbase no.', cell: (r) => r._id, hideOnMobile: true },
-    {
-      header: '',
-      cell: (r) =>
-        isDraft(r) ? null : r.state === 'pending' ? (
-          <span className="flex justify-end gap-2">
-            <Button size="sm" loading={busy(r._id)} onClick={() => void ask(r, 'approve')}>Approve</Button>
-            <Button size="sm" variant="outline" disabled={busy(r._id)} onClick={() => void ask(r, 'decline')}>Decline</Button>
-          </span>
-        ) : r.state === 'active' ? (
-          <span className="flex justify-end">
-            <Button size="sm" variant="ghost" loading={busy(r._id)} onClick={() => void ask(r, 'cancel')}>Cancel</Button>
-          </span>
-        ) : null,
-    },
   ];
   return (
     <section className="space-y-3" aria-labelledby="wb-bookings">
       <div>
         <h2 id="wb-bookings" className="text-lg font-semibold">Wheelbase bookings</h2>
-        <p className="text-sm text-muted-foreground">Every request and trip in Wheelbase arrives here on its own. Approved trips block the car’s dates and count in the city’s statement; requests don’t.</p>
+        <p className="text-sm text-muted-foreground">Every request and trip in Wheelbase, read on each sync. Each city answers its own requests from its hub; this view is for HQ to watch. Approved trips block the car’s dates and count in the city’s statement; requests don’t.</p>
         {waiting > 0 && (
           <p role="status" className="mt-2 text-sm font-medium text-warning">
-            {waiting} request{waiting === 1 ? '' : 's'} waiting for an answer. Wheelbase lets unanswered requests expire.
+            {waiting} request{waiting === 1 ? '' : 's'} waiting for a city to answer. Wheelbase lets unanswered requests expire.
           </p>
         )}
       </div>
@@ -310,7 +268,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
         onRetry={() => void q.refetch()}
         errorMessage="We couldn’t load the Wheelbase bookings."
         emptyTitle="No Wheelbase bookings yet"
-        emptyDescription="They appear here once the Wheelbase API key is on the server, or the Zapier connection is on."
+        emptyDescription="They appear here once the Wheelbase API key is on the server and a guest books."
         caption={q.data ? `${q.data.length} bookings` : undefined}
       />
     </section>

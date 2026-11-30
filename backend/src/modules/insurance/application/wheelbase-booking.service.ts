@@ -12,7 +12,8 @@ import { userService } from '../../users/application/user.service';
 import { userRepository } from '../../users/infrastructure/user.repository';
 import { eligibilityService } from '../../bookings/application/eligibility.service';
 import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
-import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbQuote } from '../infrastructure/wheelbase-api.client';
+import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
+import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
 import { wheelbaseReservationService, reservationState, isDraft } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
@@ -31,6 +32,31 @@ export function moneyOf(b: Pick<WbBooking, 'totals' | 'payment'>): WheelbaseMone
     totalCents: cents(b.totals.total),
     ...(b.payment ? { paidCents: cents(b.payment.total_paid), balanceCents: cents(b.payment.balance) } : {}),
   };
+}
+
+/** Money returned to the guest: what each charge says was refunded, or else the settled refund entries. */
+export function refundedCents(payments: WbPaymentEntry[]): number {
+  const charges = payments.filter((p) => p.type !== 'refund' && p.refunded);
+  if (charges.length) return charges.reduce((sum, p) => sum + cents(p.refunded), 0);
+  return payments.filter((p) => p.type === 'refund' && !p.scheduled && /complete|succeed|settled/i.test(p.status)).reduce((sum, p) => sum + cents(p.amount), 0);
+}
+
+const FULL_READ_MS = 24 * 3_600_000;
+// Finished trips older than this do not change, so reads between the daily full read skip them.
+const RECENT_DAYS = 60;
+const FULL_READ_PAGES = 200;
+const PAYMENT_CONCURRENCY = 4;
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  }));
+  return out;
 }
 
 /** One Partner API booking in the shape the reservations store keeps. */
@@ -226,22 +252,41 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
 export const wheelbaseBookingService = {
   configured: wheelbaseApiConfigured,
 
-  /** Reads every booking on the dealer's cars into CrossCubes. Returns null when the API is not set up. */
-  async syncBookings(now = new Date()): Promise<{ bookings: number; changed: number } | null> {
+  /**
+   * Copies Wheelbase bookings into CrossCubes. Every booking once a day; in between only trips starting in the last
+   * 60 days or later, since older finished trips do not change. Unchanged bookings are skipped with one database read
+   * for the whole batch, and payments are fetched only for changed bookings that have money on them.
+   */
+  async syncBookings(now = new Date()): Promise<{ bookings: number; changed: number; full: boolean } | null> {
     if (!wheelbaseApiConfigured()) return null;
-    const rows = await wheelbaseApi.listBookings();
-    let changed = 0;
-    for (const b of rows) {
-      const { input, extra, valid } = fromApi(b);
-      if (!valid) continue;
+    const state = await WheelbaseSyncStateModel.findById('wheelbase').select('lastBookingsFullAt').lean<{ lastBookingsFullAt?: Date }>();
+    const full = !state?.lastBookingsFullAt || now.getTime() - new Date(state.lastBookingsFullAt).getTime() >= FULL_READ_MS;
+    const startFrom = new Date(now.getTime() - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const rows = await wheelbaseApi.listBookings(full ? { maxPages: FULL_READ_PAGES } : { startFrom });
+
+    const parsed = rows.map(fromApi).filter((r) => r.valid);
+    const known = new Map(
+      (await WheelbaseReservationModel.find({ _id: { $in: parsed.map((r) => r.input.reservationId) } }).select('status state sourceUpdatedAt money').lean<Pick<WheelbaseReservationDoc, '_id' | 'status' | 'state' | 'sourceUpdatedAt' | 'money'>[]>())
+        .map((r) => [r._id, r]),
+    );
+    const changed = parsed.filter(({ input }) => {
+      const k = known.get(input.reservationId);
+      return !k || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
+    });
+
+    await mapLimit(changed, PAYMENT_CONCURRENCY, async ({ input, extra }) => {
       try {
-        const r = await wheelbaseReservationService.ingest(input, extra, now);
-        if (!r.ignored) changed += 1;
+        const hadMoney = (extra.money?.paidCents ?? 0) > 0 || (known.get(input.reservationId)?.money?.paidCents ?? 0) > 0;
+        // A failed payments read keeps the last known refund rather than failing the booking.
+        const refunded = hadMoney ? await wheelbaseApi.payments(Number(input.reservationId)).then(refundedCents).catch(() => known.get(input.reservationId)?.money?.refundedCents) : 0;
+        const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+        await wheelbaseReservationService.ingest(input, { ...extra, money }, now);
       } catch (err) {
-        logger.warn({ reservationId: b.id, err: (err as Error).message }, 'wheelbase booking ingest failed');
+        logger.warn({ reservationId: input.reservationId, err: (err as Error).message }, 'wheelbase booking ingest failed');
       }
-    }
-    return { bookings: rows.length, changed };
+    });
+    if (full) await WheelbaseSyncStateModel.updateOne({ _id: 'wheelbase' }, { $set: { lastBookingsFullAt: now } }, { upsert: true });
+    return { bookings: rows.length, changed: changed.length, full };
   },
 
   /** Everything Wheelbase offers on this car for the booking box: protection, extras, delivery, prices, pickup place and taken days. */
@@ -424,10 +469,11 @@ export const wheelbaseBookingService = {
   },
 
   /** Staff approve, decline or cancel a booking in Wheelbase; the guest is emailed by Wheelbase and the row refreshes at once. */
-  async act(reservationId: string, action: 'approve' | 'decline' | 'cancel', reason?: string) {
+  async act(reservationId: string, action: 'approve' | 'decline' | 'cancel', reason?: string, scope: { hubId?: string } = {}) {
     assertConfigured();
     const r = await WheelbaseReservationModel.findById(reservationId).lean<WheelbaseReservationDoc>();
-    if (!r) throw new NotFoundError('Booking');
+    // A city answers only its own bookings; another city's looks like no booking at all.
+    if (!r || (scope.hubId && r.hubId !== scope.hubId)) throw new NotFoundError('Booking');
     if (action !== 'cancel' && (r.state !== 'pending' || isDraft(r.status))) {
       throw new ConflictError(isDraft(r.status) ? 'The guest hasn’t finished checkout yet, so there is nothing to answer.' : 'Only a request waiting for an answer can be approved or declined.', 'NOT_PENDING');
     }
@@ -441,7 +487,9 @@ export const wheelbaseBookingService = {
       throw err;
     }
     const { input, extra, valid } = fromApi(b);
-    if (valid) await wheelbaseReservationService.ingest(input, { ...extra, ...(r.userId ? { userId: r.userId } : {}) });
+    const refunded = (extra.money?.paidCents ?? 0) > 0 ? await wheelbaseApi.payments(Number(reservationId)).then(refundedCents).catch(() => r.money?.refundedCents) : 0;
+    const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+    if (valid) await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) });
     return { reservationId, status: b.status, state: reservationState(b.status) };
   },
 };

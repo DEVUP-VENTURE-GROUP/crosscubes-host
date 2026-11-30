@@ -10,6 +10,8 @@ export interface WheelbaseSyncStateDoc {
   lastResult?: WheelbaseSyncResult;
   /** Set once per outage so staff get one alert, not one every run. */
   staleAlertedAt?: Date;
+  /** Last read of every booking; reads in between cover only recent and upcoming trips. */
+  lastBookingsFullAt?: Date;
 }
 
 const schema = new Schema<WheelbaseSyncStateDoc>(
@@ -24,6 +26,7 @@ const schema = new Schema<WheelbaseSyncStateDoc>(
       calendars: Number, calendarErrors: Number,
     },
     staleAlertedAt: Date,
+    lastBookingsFullAt: Date,
   },
   { collection: 'wheelbase_sync_state', versionKey: false },
 );

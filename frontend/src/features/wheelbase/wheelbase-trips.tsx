@@ -90,6 +90,7 @@ export function WheelbaseTrips() {
                   <p className="text-sm">
                     Total {usd(t.money.totalCents, t.currency)}
                     {t.money.balanceCents !== undefined && t.money.balanceCents > 0 && t.money.balanceCents < t.money.totalCents ? ` · ${usd(t.money.balanceCents, t.currency)} still due` : ''}
+                    {t.money.refundedCents ? ` · ${usd(t.money.refundedCents, t.currency)} refunded` : ''}
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>

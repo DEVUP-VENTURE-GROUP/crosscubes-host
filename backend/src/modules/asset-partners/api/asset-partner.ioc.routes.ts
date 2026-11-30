@@ -33,6 +33,7 @@ import { sendCreated, sendSuccess } from '../../../shared/http/api-response';
 import { hubService } from '../../hubs/application/hub.service';
 import { hubPayoutService } from '../../hubs/application/hub-payout.service';
 import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
+import { wheelbaseBookingService } from '../../insurance/application/wheelbase-booking.service';
 import { wheelbaseInsuranceService } from '../../insurance/application/wheelbase-insurance.service';
 
 const router = Router();
@@ -84,6 +85,18 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     sendSuccess(res, await wheelbaseReservationService.list({ hubId: req.principal!.hubId!, limit: 200 }));
+  }),
+);
+
+// The city answers its own Wheelbase requests and cancels its own trips; Wheelbase emails the guest.
+router.post(
+  '/hub/wheelbase-bookings/:id/:action',
+  validate({
+    params: z.object({ id: z.string().regex(/^\d{1,20}$/), action: z.enum(['approve', 'decline', 'cancel']) }),
+    body: z.object({ reason: z.string().trim().max(500).optional() }),
+  }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseBookingService.act(req.params.id, req.params.action as 'approve' | 'decline' | 'cancel', req.body.reason, { hubId: req.principal!.hubId! }));
   }),
 );
 
