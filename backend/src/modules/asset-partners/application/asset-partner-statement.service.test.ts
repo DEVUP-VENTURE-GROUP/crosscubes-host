@@ -12,6 +12,8 @@ import { assetPartnerService } from './asset-partner.service';
 import { AssetPartnerModel } from '../infrastructure/asset-partner.model';
 import { BookingModel } from '../../bookings/infrastructure/booking.model';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
+import { WheelbaseReservationModel } from '../../insurance/infrastructure/wheelbase-reservation.model';
+import { assetPartnerReportsService } from './asset-partner-reports.service';
 import { connectTestDb, clearTestDb, disconnectTestDb } from '../../../testing/mongo';
 
 beforeAll(connectTestDb);
@@ -71,6 +73,43 @@ async function addCompletedTrip(vehicleId: string, gross: number, endDay = 15) {
     },
   });
 }
+
+/** A Wheelbase trip on the car, as the bookings read stores it. */
+async function addWheelbaseTrip(id: string, vehicleId: string, state: string, status: string, earned: number, subtotal: number, endDay = 20) {
+  await WheelbaseReservationModel.create({
+    _id: id, rentalId: 1, vehicleId, status, state,
+    period: { start: new Date(Date.UTC(2026, 7, endDay - 2, 12)), end: new Date(Date.UTC(2026, 7, endDay, 12)) },
+    amountCents: earned,
+    money: { subtotalCents: subtotal, taxCents: 0, depositCents: 0, totalCents: subtotal, revenueCents: earned },
+  });
+}
+
+describe('Wheelbase trips on the partner statement', () => {
+  it('counts approved Wheelbase trips that ended in the month at what the car earned, not the protection plan', async () => {
+    const partner = await enrolPartner();
+    await addVehicle(partner._id, 'veh-1');
+    await addCompletedTrip('veh-1', 50_000);
+    await addWheelbaseTrip('9001', 'veh-1', 'completed', 'returned', 90_000, 146_164);
+    await addWheelbaseTrip('9002', 'veh-1', 'active', 'handed_off', 15_000, 17_800, 25);
+    await addWheelbaseTrip('9003', 'veh-1', 'cancelled', 'cancelled_renter', 40_000, 40_000);
+    await addWheelbaseTrip('9004', 'veh-1', 'pending', 'negotiating', 40_000, 40_000);
+    await addWheelbaseTrip('9005', 'veh-1', 'completed', 'returned', 70_000, 70_000, 2);
+
+    const s = await assetPartnerStatementService.statement(partner, PERIOD);
+    expect(s.lines[0]).toMatchObject({ trips: 4, gross: 50_000 + 90_000 + 15_000 + 70_000 });
+
+    const ledger = await assetPartnerReportsService.ledger(s);
+    expect(ledger[0].trips.map((t) => t.gross)).toEqual([70_000, 50_000, 90_000, 15_000]);
+  });
+
+  it('never counts a Wheelbase trip on someone else’s car', async () => {
+    const partner = await enrolPartner();
+    await addVehicle(partner._id, 'veh-1');
+    await addWheelbaseTrip('9101', 'veh-other', 'completed', 'returned', 90_000, 90_000);
+    const s = await assetPartnerStatementService.statement(partner, PERIOD);
+    expect(s.lines[0]).toMatchObject({ trips: 0, gross: 0 });
+  });
+});
 
 describe('asset partner statement', () => {
   it('deducts the management fee, insurance and detailing from gross', async () => {

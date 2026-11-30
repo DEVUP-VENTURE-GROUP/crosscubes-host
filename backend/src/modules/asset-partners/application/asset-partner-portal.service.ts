@@ -1,5 +1,6 @@
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
 import { BookingModel } from '../../bookings/infrastructure/booking.model';
+import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
 import { assetPartnerService } from './asset-partner.service';
 import {
   assetPartnerStatementService,
@@ -119,7 +120,7 @@ export class AssetPartnerPortalService {
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
     const bookingIds = (await BookingModel.find({ vehicleId }).select('_id').lean<{ _id: string }[]>()).map((b) => b._id);
-    const [trips, history, coming, inMonth, reviews, claims] = await Promise.all([
+    const [trips, history, coming, inMonth, reviews, claims, wb] = await Promise.all([
       BookingModel.find({ vehicleId, status: { $in: COMPLETED } })
         .sort({ 'period.start': -1 })
         .limit(20)
@@ -146,9 +147,12 @@ export class AssetPartnerPortalService {
         .limit(20)
         .select('type status createdAt amountClaimed amountApproved')
         .lean<{ type: string; status: string; createdAt: Date; amountClaimed?: number; amountApproved?: number }[]>(),
+      wheelbaseReservationService.carTrips(vehicleId, now),
     ]);
+    // Wheelbase trips sit alongside any from the retired checkout, so the car's page shows every trip it ran.
+    const wbInMonth = [...wb.recent, ...wb.upcoming].filter((t) => +new Date(t.start) < +monthEnd && +new Date(t.end) > +monthStart).map((t) => ({ period: { start: t.start, end: t.end } }));
     // Overlapping time only, so a trip running into next month counts just its days in this one.
-    const bookedMs = inMonth.reduce((sum, b) => sum + Math.max(0, Math.min(+new Date(b.period.end), +monthEnd) - Math.max(+new Date(b.period.start), +monthStart)), 0);
+    const bookedMs = [...inMonth, ...wbInMonth].reduce((sum, b) => sum + Math.max(0, Math.min(+new Date(b.period.end), +monthEnd) - Math.max(+new Date(b.period.start), +monthStart)), 0);
 
     const monthly = history
       .slice()
@@ -178,16 +182,19 @@ export class AssetPartnerPortalService {
       trips: current?.trips ?? 0,
       gross: current?.gross ?? 0,
       net: current?.net ?? 0,
-      recentTrips: trips.map((t) => ({
-        bookingId: t._id,
-        code: t.code,
-        status: t.status,
-        start: t.period.start,
-        end: t.period.end,
-        gross: t.priceBreakdown?.subtotal?.amount ?? 0,
-      })),
+      recentTrips: [
+        ...trips.map((t) => ({ bookingId: t._id, code: t.code, status: t.status, start: t.period.start, end: t.period.end, gross: t.priceBreakdown?.subtotal?.amount ?? 0 })),
+        ...wb.recent.map((t) => ({ bookingId: t.id, code: `WB-${t.id}`, status: 'completed', start: t.start, end: t.end, gross: t.earnedCents })),
+      ]
+        .sort((a, b) => +new Date(b.start) - +new Date(a.start))
+        .slice(0, 20),
       monthly,
-      upcoming: coming.map((b) => ({ code: b.code, start: b.period.start, end: b.period.end, now: new Date(b.period.start) <= now && now <= new Date(b.period.end) })),
+      upcoming: [
+        ...coming.map((b) => ({ code: b.code, start: b.period.start, end: b.period.end })),
+        ...wb.upcoming.map((t) => ({ code: `WB-${t.id}`, start: t.start, end: t.end })),
+      ]
+        .sort((a, b) => +new Date(a.start) - +new Date(b.start))
+        .map((b) => ({ ...b, now: new Date(b.start) <= now && now <= new Date(b.end) })),
       daysBookedThisMonth: Math.round(bookedMs / DAY),
       daysInMonth: Math.round((+monthEnd - +monthStart) / DAY),
       photos: (vehicle.photos ?? []).map((p) => p.url),

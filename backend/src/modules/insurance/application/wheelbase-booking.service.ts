@@ -23,14 +23,26 @@ const MAX_TRIP_DAYS = 365;
 
 const cents = (m?: Money | null) => (m && Number.isFinite(m.value) ? Math.round(m.value) : 0);
 
-export function moneyOf(b: Pick<WbBooking, 'totals' | 'payment'>): WheelbaseMoney | undefined {
+// Line types that are the car's own earnings; protection plans and e-signature ('service') and Wheelbase's fee ('service_fee') are not.
+const CAR_EARNINGS = new Set(['rental', 'prep_fee', 'delivery', 'mileage', 'generator', 'fuel', 'add_on', 'other']);
+
+/** What the car earned on a trip: its own line items less any discount. Undefined when the read had no line items. */
+export function revenueCents(b: Pick<WbBooking, 'line_items' | 'totals'>): number | undefined {
+  if (!b.line_items) return undefined;
+  const earned = b.line_items.filter((l) => CAR_EARNINGS.has(l.type)).reduce((sum, l) => sum + cents(l.amount), 0);
+  return Math.max(0, earned - cents(b.totals?.discount));
+}
+
+export function moneyOf(b: Pick<WbBooking, 'totals' | 'payment' | 'line_items'>): WheelbaseMoney | undefined {
   if (!b.totals) return undefined;
+  const revenue = revenueCents(b);
   return {
     subtotalCents: cents(b.totals.subtotal),
     taxCents: cents(b.totals.tax_total),
     depositCents: cents(b.totals.security_deposit),
     totalCents: cents(b.totals.total),
     ...(b.payment ? { paidCents: cents(b.payment.total_paid), balanceCents: cents(b.payment.balance) } : {}),
+    ...(revenue !== undefined ? { revenueCents: revenue } : {}),
   };
 }
 
@@ -42,6 +54,7 @@ export function refundedCents(payments: WbPaymentEntry[]): number {
 }
 
 const FULL_READ_MS = 24 * 3_600_000;
+const BOOKED = new Set(['active', 'completed']);
 // Opening My bookings or the hub list re-reads open bookings straight from Wheelbase, bounded so a page view stays cheap.
 const LIVE_MAX = 10;
 const LIVE_EVERY_MS = 60_000;
@@ -275,13 +288,20 @@ export const wheelbaseBookingService = {
     );
     const changed = parsed.filter(({ input, extra }) => {
       const k = known.get(input.reservationId);
-      // A paid booking whose refunds were never read gets read once, so older trips fill in too.
+      // A paid booking whose refunds were never read, or a booked trip whose earnings were never read, is read once, so older trips fill in too.
       const refundsUnread = (extra.money?.paidCents ?? 0) > 0 && k?.money?.refundedCents === undefined;
-      return !k || refundsUnread || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
+      const earningsUnread = BOOKED.has(reservationState(input.status)) && k?.money?.revenueCents === undefined;
+      return !k || refundsUnread || earningsUnread || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
     });
 
     await mapLimit(changed, PAYMENT_CONCURRENCY, async ({ input, extra }) => {
       try {
+        // The list has no line items, so a booked trip's earnings come from reading that one booking.
+        if (BOOKED.has(reservationState(input.status))) {
+          const full = await wheelbaseApi.getBooking(Number(input.reservationId)).catch(() => null);
+          const fullMoney = full ? moneyOf(full) : undefined;
+          if (fullMoney) extra = { ...extra, money: { ...extra.money, ...fullMoney } };
+        }
         const hadMoney = (extra.money?.paidCents ?? 0) > 0 || (known.get(input.reservationId)?.money?.paidCents ?? 0) > 0;
         // A failed payments read keeps the last known refund rather than failing the booking.
         const refunded = hadMoney ? await wheelbaseApi.payments(Number(input.reservationId)).then(refundedCents).catch(() => known.get(input.reservationId)?.money?.refundedCents) : 0;

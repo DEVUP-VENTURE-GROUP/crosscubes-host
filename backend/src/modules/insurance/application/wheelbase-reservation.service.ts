@@ -46,6 +46,31 @@ export interface ReservationExtra {
   terms?: { version: string; acceptedAt: Date; ip?: string };
 }
 
+/**
+ * The one rule every statement uses for Wheelbase money: an approved trip that ended inside the period counts at what
+ * the car earned. Not every dealer marks a trip returned in Wheelbase, so an approved trip that has ended counts too;
+ * requests, drafts and cancellations never do.
+ */
+export const endedTripFilter = (start: Date, end: Date) => ({ state: { $in: ['active', 'completed'] }, 'period.end': { $gte: start, $lt: end } });
+
+export interface WheelbaseTrip {
+  id: string;
+  vehicleId: string;
+  start: Date;
+  end: Date;
+  status: string;
+  earnedCents: number;
+}
+
+const asTrip = (r: Pick<WheelbaseReservationDoc, '_id' | 'vehicleId' | 'period' | 'status' | 'amountCents'>): WheelbaseTrip => ({
+  id: r._id,
+  vehicleId: r.vehicleId!,
+  start: r.period.start,
+  end: r.period.end,
+  status: r.status,
+  earnedCents: r.amountCents ?? 0,
+});
+
 // Older rows met on the first read of the account are recorded quietly; only fresh ones alert anyone.
 const FRESH_MS = 48 * 3_600_000;
 
@@ -65,8 +90,16 @@ export const wheelbaseReservationService = {
     const rentalId = Number(input.rentalId);
     const vehicle = await VehicleModel.findOne({ 'wheelbase.rentalId': rentalId, deletedAt: null }).select('_id hubId make model year').lean<{ _id: string; hubId?: string; make?: string; model?: string; year?: number }>();
     const state = reservationState(input.status);
-    const amountCents = extra.money?.subtotalCents;
-    const newRefundRead = extra.money?.refundedCents !== undefined && existing?.money?.refundedCents === undefined;
+    // A list read carries no line items or refunds, so what an earlier full read learned is kept rather than lost.
+    const money = extra.money
+      ? {
+          ...extra.money,
+          ...(extra.money.revenueCents === undefined && existing?.money?.revenueCents !== undefined ? { revenueCents: existing.money.revenueCents } : {}),
+          ...(extra.money.refundedCents === undefined && existing?.money?.refundedCents !== undefined ? { refundedCents: existing.money.refundedCents } : {}),
+        }
+      : undefined;
+    const amountCents = money?.revenueCents ?? money?.subtotalCents;
+    const newRefundRead = (extra.money?.refundedCents !== undefined && existing?.money?.refundedCents === undefined) || (extra.money?.revenueCents !== undefined && existing?.money?.revenueCents === undefined);
     if (existing && !newRefundRead && existing.sourceUpdatedAt && input.updatedAt && +existing.sourceUpdatedAt === +input.updatedAt && existing.state === state) {
       return { reservationId: existing._id, state, linked: !!existing.vehicleId, ignored: 'unchanged' };
     }
@@ -85,7 +118,7 @@ export const wheelbaseReservationService = {
           ...(input.renterName ? { renterName: input.renterName } : {}),
           ...(input.updatedAt ? { sourceUpdatedAt: input.updatedAt } : {}),
           source: 'api',
-          ...(extra.money ? { money: extra.money } : {}),
+          ...(money ? { money } : {}),
           ...(extra.sourceCreatedAt ? { sourceCreatedAt: extra.sourceCreatedAt } : {}),
           ...(extra.customerId ? { customerId: extra.customerId } : {}),
           ...(extra.listingName ? { listingName: extra.listingName } : {}),
@@ -225,11 +258,30 @@ export const wheelbaseReservationService = {
     };
   },
 
+  /** Counted trips on these cars that ended in [start, end), oldest first: what a partner statement and its PDF list. */
+  async endedTrips(vehicleIds: string[], start: Date, end: Date): Promise<WheelbaseTrip[]> {
+    if (!vehicleIds.length) return [];
+    const rows = await WheelbaseReservationModel.find({ vehicleId: { $in: vehicleIds }, ...endedTripFilter(start, end) })
+      .sort({ 'period.start': 1 })
+      .select('vehicleId period status amountCents')
+      .lean<Pick<WheelbaseReservationDoc, '_id' | 'vehicleId' | 'period' | 'status' | 'amountCents'>[]>();
+    return rows.map(asTrip);
+  },
+
+  /** One car's latest counted trips, and its approved trips still to come or under way. */
+  async carTrips(vehicleId: string, now = new Date(), limit = 20): Promise<{ recent: WheelbaseTrip[]; upcoming: WheelbaseTrip[] }> {
+    const select = 'vehicleId period status amountCents';
+    const [recent, upcoming] = await Promise.all([
+      WheelbaseReservationModel.find({ vehicleId, state: { $in: ['active', 'completed'] }, 'period.end': { $lt: now } }).sort({ 'period.start': -1 }).limit(limit).select(select).lean<Pick<WheelbaseReservationDoc, '_id' | 'vehicleId' | 'period' | 'status' | 'amountCents'>[]>(),
+      WheelbaseReservationModel.find({ vehicleId, state: 'active', 'period.end': { $gte: now } }).sort({ 'period.start': 1 }).limit(10).select(select).lean<Pick<WheelbaseReservationDoc, '_id' | 'vehicleId' | 'period' | 'status' | 'amountCents'>[]>(),
+    ]);
+    return { recent: recent.map(asTrip), upcoming: upcoming.map(asTrip) };
+  },
+
   /** Trips that ended in [start, end) for a city: what its statement counts. */
   async completedTotals(hubId: string, start: Date, end: Date): Promise<{ trips: number; grossCents: number }> {
     const [row] = await WheelbaseReservationModel.aggregate<{ trips: number; gross: number }>([
-      // Not every dealer marks a trip returned in Wheelbase, so any approved trip that has ended counts; requests never do.
-      { $match: { hubId, state: { $in: ['active', 'completed'] }, 'period.end': { $gte: start, $lt: end } } },
+      { $match: { hubId, ...endedTripFilter(start, end) } },
       { $group: { _id: null, trips: { $sum: 1 }, gross: { $sum: { $ifNull: ['$amountCents', 0] } } } },
     ]).exec();
     return { trips: row?.trips ?? 0, grossCents: row?.gross ?? 0 };

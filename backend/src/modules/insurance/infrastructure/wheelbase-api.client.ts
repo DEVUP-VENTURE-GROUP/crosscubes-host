@@ -61,6 +61,8 @@ export interface WbBooking {
   dates?: { start_date: string; end_date: string };
   totals?: WbTotals;
   payment?: WbPayment;
+  /** Only on a single-booking read, not in the list. */
+  line_items?: WbLineItem[];
   created_at?: string;
   updated_at?: string;
 }

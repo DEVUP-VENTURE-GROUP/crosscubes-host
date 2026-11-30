@@ -13,6 +13,8 @@ export interface WheelbaseMoney {
   balanceCents?: number;
   /** Money Wheelbase has returned to the guest so far. */
   refundedCents?: number;
+  /** What the car earned: rental, delivery, mileage and extras less discount; never protection, e-signature or Wheelbase's fee. */
+  revenueCents?: number;
 }
 
 export interface WheelbaseReservationDoc {
@@ -26,7 +28,7 @@ export interface WheelbaseReservationDoc {
   status: string;
   state: WheelbaseReservationState;
   period: { start: Date; end: Date };
-  /** Rental price before tax, as Wheelbase reports it; what city statements count. */
+  /** What the car earned on the trip (money.revenueCents, else the pre-tax subtotal); what city and partner statements count. */
   amountCents?: number;
   currency: string;
   renterName?: string;
@@ -76,6 +78,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
       paidCents: Number,
       balanceCents: Number,
       refundedCents: Number,
+      revenueCents: Number,
     },
   },
   { timestamps: true, _id: false, collection: 'wheelbase_reservations' },

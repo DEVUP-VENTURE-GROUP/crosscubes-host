@@ -6,6 +6,7 @@ import type { AssetPartnerDoc } from '../infrastructure/asset-partner.model';
 import { AssetPartnerPayoutModel } from '../infrastructure/asset-partner-payout.model';
 import { MaintenanceModel } from '../../maintenance/infrastructure/maintenance.model';
 import { assetPartnerNoticeService } from './asset-partner-notice.service';
+import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
 
 /**
  * What an Asset Partner is actually owed, worked out the way the published
@@ -28,6 +29,10 @@ import { assetPartnerNoticeService } from './asset-partner-notice.service';
  *
  * Trips are attributed to the month they COMPLETED in, matching "covering
  * trips completed the prior month".
+ *
+ * Wheelbase trips count the same way, at what the car earned (rental,
+ * delivery, mileage and extras less discount), never the protection plan,
+ * e-signature or Wheelbase's own fee, by the same rule the city statement uses.
  */
 
 export interface StatementLine {
@@ -105,19 +110,23 @@ export class AssetPartnerStatementService {
       // A car counts for a month only if it was in the programme during it.
       .filter((v) => new Date(v.assetPartnerSince ?? v.createdAt) < end && (!v.assetPartnerEndedAt || new Date(v.assetPartnerEndedAt) >= start));
 
-    const trips = await BookingModel.find({
-      vehicleId: { $in: vehicles.map((v) => v._id) },
-      status: 'completed',
-      'period.end': { $gte: start, $lt: end },
-    })
-      .select('vehicleId period.end priceBreakdown.subtotal.amount')
-      .lean<{ vehicleId: string; period: { end: Date }; priceBreakdown: { subtotal?: { amount: number } } }[]>();
+    const ids = vehicles.map((v) => v._id);
+    const [native, wheelbase] = await Promise.all([
+      BookingModel.find({ vehicleId: { $in: ids }, status: 'completed', 'period.end': { $gte: start, $lt: end } })
+        .select('vehicleId period.end priceBreakdown.subtotal.amount')
+        .lean<{ vehicleId: string; period: { end: Date }; priceBreakdown: { subtotal?: { amount: number } } }[]>(),
+      wheelbaseReservationService.endedTrips(ids, start, end),
+    ]);
+    const trips = [
+      ...native.map((t) => ({ vehicleId: t.vehicleId, end: t.period.end, gross: t.priceBreakdown.subtotal?.amount ?? 0 })),
+      ...wheelbase.map((t) => ({ vehicleId: t.vehicleId, end: t.end, gross: t.earnedCents })),
+    ];
 
     const byVehicle = new Map<string, { trips: number; gross: number; fee: number }>();
     const ratesUsed = new Set<number>();
     for (const t of trips) {
-      const gross = t.priceBreakdown.subtotal?.amount ?? 0;
-      const bps = rateAt(new Date(t.period.end)).managementFeeBps;
+      const gross = t.gross;
+      const bps = rateAt(new Date(t.end)).managementFeeBps;
       ratesUsed.add(bps);
       const row = byVehicle.get(t.vehicleId) ?? { trips: 0, gross: 0, fee: 0 };
       row.trips += 1;

@@ -1,4 +1,5 @@
 import type { AssetPartnerDoc } from '../infrastructure/asset-partner.model';
+import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
 import { AssetPartnerPayoutModel } from '../infrastructure/asset-partner-payout.model';
 import { assetPartnerStatementService, currentPeriod, type PartnerStatement } from './asset-partner-statement.service';
 import { buildTextPdf } from './text-pdf';
@@ -31,21 +32,27 @@ export const assetPartnerReportsService = {
   async ledger(s: PartnerStatement): Promise<LedgerVehicle[]> {
     const [y, m] = s.period.split('-').map(Number);
     const ids = s.lines.map((l) => l.vehicleId);
-    const [cars, trips] = await Promise.all([
+    const [cars, trips, wheelbase] = await Promise.all([
       VehicleModel.find({ _id: { $in: ids } }).select('registrationNumber').lean<{ _id: string; registrationNumber?: string }[]>(),
       BookingModel.find({ vehicleId: { $in: ids }, status: 'completed', 'period.end': { $gte: new Date(Date.UTC(y, m - 1, 1)), $lt: new Date(Date.UTC(y, m, 1)) } })
         .sort({ 'period.start': 1 })
         .select('vehicleId period delivery priceBreakdown.subtotal')
         .lean<{ vehicleId: string; period: { start: Date; end: Date }; delivery?: { locationName?: string; address?: string }; priceBreakdown: { subtotal?: { amount: number } } }[]>(),
+      wheelbaseReservationService.endedTrips(ids, new Date(Date.UTC(y, m - 1, 1)), new Date(Date.UTC(y, m, 1))),
     ]);
     const plate = new Map(cars.map((c) => [c._id, c.registrationNumber]));
     return s.lines.map((l) => ({
       vehicleId: l.vehicleId,
       label: l.label,
       plate: plate.get(l.vehicleId),
-      trips: trips
-        .filter((t) => t.vehicleId === l.vehicleId)
-        .map((t) => ({ start: t.period.start, end: t.period.end, where: t.delivery?.locationName || t.delivery?.address || 'Picked up at the CrossCubes base', gross: t.priceBreakdown?.subtotal?.amount ?? 0 })),
+      trips: [
+        ...trips
+          .filter((t) => t.vehicleId === l.vehicleId)
+          .map((t) => ({ start: t.period.start, end: t.period.end, where: t.delivery?.locationName || t.delivery?.address || 'Picked up at the CrossCubes base', gross: t.priceBreakdown?.subtotal?.amount ?? 0 })),
+        ...wheelbase
+          .filter((t) => t.vehicleId === l.vehicleId)
+          .map((t) => ({ start: t.start, end: t.end, where: 'Booked on CrossCubes, insured through Wheelbase', gross: t.earnedCents })),
+      ].sort((a, b) => +new Date(a.start) - +new Date(b.start)),
     }));
   },
 

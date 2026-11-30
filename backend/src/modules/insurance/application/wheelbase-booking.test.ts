@@ -24,7 +24,7 @@ const emitted: { name: string; payload: unknown }[] = [];
 jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id: string, payload: unknown) => emitted.push({ name, payload }) }));
 
 import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
-import { wheelbaseBookingService, pickupHours, refundedCents } from './wheelbase-booking.service';
+import { wheelbaseBookingService, pickupHours, refundedCents, revenueCents } from './wheelbase-booking.service';
 import { wheelbaseReservationService } from './wheelbase-reservation.service';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
@@ -75,6 +75,9 @@ beforeEach(async () => {
   configured = true;
   emitted.length = 0;
   Object.values(api).forEach((f) => f.mockReset());
+  // Unless a test says otherwise, single-booking and payment reads fail, as a slow Wheelbase would; the read must survive that.
+  api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'not answered'));
+  api.payments.mockResolvedValue([]);
   jest.restoreAllMocks();
   bookingCfg = {};
   risk = 'allow';
@@ -192,6 +195,7 @@ describe('reading at scale', () => {
     const paid = booking({ id: 7, status: 'imminent', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } });
     await WheelbaseReservationModel.create({ _id: '7', rentalId: 504956, status: 'imminent', state: 'active', period: { start: new Date('2026-12-10T12:00:00Z'), end: new Date('2026-12-12T12:00:00Z') }, sourceUpdatedAt: new Date(paid.updated_at!), money: { subtotalCents: 20000, taxCents: 2000, depositCents: 0, totalCents: 22000, paidCents: 22000 } });
     api.listBookings.mockResolvedValue([paid]);
+    api.getBooking.mockResolvedValue({ ...paid, line_items: [{ type: 'rental', name: 'Rental', quantity: 1, amount: money(20000), tax_amount: money(0), required: false }] });
     api.payments.mockResolvedValue([{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(5000) }]);
     await wheelbaseBookingService.syncBookings(NOW);
     expect(await WheelbaseReservationModel.findById('7').lean()).toMatchObject({ money: { refundedCents: 5000 } });
@@ -206,6 +210,28 @@ describe('reading at scale', () => {
       { id: 3, scheduled: true, type: 'refund', status: 'scheduled', amount: money(99) },
     ])).toBe(30);
     expect(refundedCents([])).toBe(0);
+  });
+});
+
+describe('what the car earned', () => {
+  const line = (type: string, value: number) => ({ type, name: type, quantity: 1, amount: money(value), tax_amount: money(0), required: false });
+
+  it('counts rental, delivery and extras less discount, never protection, e-signature or Wheelbase’s fee', () => {
+    expect(revenueCents({ line_items: [line('rental', 90000), line('service', 56064), line('service', 100)], totals: { subtotal: money(146164), tax_total: money(0), discount: money(0), security_deposit: money(0), total: money(146164) } })).toBe(90000);
+    expect(revenueCents({ line_items: [line('rental', 15000), line('delivery', 3000), line('service_fee', 2250)], totals: { subtotal: money(0), tax_total: money(0), discount: money(2000), security_deposit: money(0), total: money(0) } })).toBe(16000);
+    expect(revenueCents({ totals: undefined })).toBeUndefined();
+  });
+
+  it('reads a booked trip in full for its earnings, and keeps them when a later list read has no line items', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'imminent' })]);
+    api.getBooking.mockResolvedValue({ ...booking({ id: 1, status: 'imminent' }), line_items: [line('rental', 15000), line('service', 5000)] });
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ amountCents: 15000, money: { subtotalCents: 20000, revenueCents: 15000 } });
+
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'returned', updated_at: '2026-12-05T10:00:00Z' })]);
+    api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'down'));
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'completed', amountCents: 15000, money: { revenueCents: 15000 } });
   });
 });
 
