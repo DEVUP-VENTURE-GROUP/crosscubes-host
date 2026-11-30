@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils/cn';
 import { formatMoney } from '@/lib/utils/format';
 import { hostApi } from '~/features/host/api';
 import { useHostMe } from '~/features/host/hooks';
-import { useMyHub, useMyHubPayouts, holderTotals } from '~/features/hub/api';
+import { useMyHub, useMyHubPayouts, holderTotals, useMyHubWheelbaseBookings } from '~/features/hub/api';
 import { bpsToPercent } from '@/features/hubs/types';
 import { useMyVehicles } from '@/features/vehicles/hooks';
 import { PushPrompt } from '@/features/push/push-prompt';
@@ -57,6 +57,9 @@ export default function HostDashboardPage() {
   const actions = inbox.data?.items ?? [];
   const blockers = (payout.data?.blockers ?? []).filter((b) => b.severity === 'blocking');
   const holder = holderTotals(statements.data);
+  // Wheelbase lets unanswered requests expire, so the ones waiting lead the page.
+  const wb = useMyHubWheelbaseBookings();
+  const requests = (wb.data ?? []).filter((b) => b.state === 'pending' && !/draft/i.test(b.status));
   const hasHistory = (statements.data?.length ?? 0) > 0;
 
   return (
@@ -89,6 +92,21 @@ export default function HostDashboardPage() {
         title="Get booking alerts on this device"
         detail="New bookings, requests to accept and guest messages arrive instantly, even when CrossCubes isn’t open."
       />
+
+      {requests.length > 0 && (
+        <Link href="/ops/trips" className="block group">
+          <div className="flex items-center gap-4 rounded-lg bg-warning/10 p-5 transition-all group-hover:bg-warning/15 group-active:scale-[0.98]">
+            <div className="h-12 w-12 shrink-0 rounded-full bg-warning/20 flex items-center justify-center text-warning-foreground">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-foreground text-base">{requests.length} booking request{requests.length === 1 ? '' : 's'} waiting for your answer</p>
+              <p className="text-sm font-medium text-muted-foreground mt-0.5">Approve or decline them in Trips before Wheelbase lets them expire.</p>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-1" />
+          </div>
+        </Link>
+      )}
 
       {/* 1 - Waiting on you. Rendered only when something actually is. */}
       {(actions.length > 0 || blockers.length > 0) && (

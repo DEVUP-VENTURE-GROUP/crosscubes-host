@@ -119,7 +119,7 @@ router.get(
   validate({ params: bookingId }),
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    sendSuccess(res, await wheelbaseBookingService.documents(req.principal!.userId, req.params.id));
+    sendSuccess(res, await wheelbaseBookingService.documents({ userId: req.principal!.userId }, req.params.id));
   }),
 );
 

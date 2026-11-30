@@ -490,9 +490,10 @@ export const wheelbaseBookingService = {
   },
 
   /** The guest's own papers from Wheelbase: receipt, rental agreement, insurance certificate. */
-  async documents(userId: string, reservationId: string) {
+  async documents(scope: { userId: string } | { hubId: string }, reservationId: string) {
     assertConfigured();
-    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    // The guest sees their own trip's papers, a city sees its own trips'; anything else looks like no booking.
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, ...scope }).lean<WheelbaseReservationDoc>();
     if (!r) throw new NotFoundError('Booking');
     try {
       const docs = await wheelbaseApi.documents(Number(reservationId));

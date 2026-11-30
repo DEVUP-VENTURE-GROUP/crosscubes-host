@@ -43,6 +43,15 @@ export interface MyHubWheelbaseBooking {
 
 export type WheelbaseAction = 'approve' | 'decline' | 'cancel';
 
+/** A booking's papers from Wheelbase, read when the hub opens them. */
+export const useWheelbaseBookingDocuments = (id: string | null) =>
+  useQuery({
+    queryKey: ['hub-wb-docs', id],
+    queryFn: () => api.get<{ type: string; label: string; url: string }[]>(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(id!)}/documents`),
+    enabled: !!id,
+    staleTime: 60_000,
+  });
+
 /** Approve, decline or cancel one of the city's Wheelbase bookings; Wheelbase emails the guest. */
 export const useWheelbaseBookingAction = () => {
   const qc = useQueryClient();

@@ -9,7 +9,25 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api/types';
 import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates } from '@/features/insurance/labels';
-import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+import { useState } from 'react';
+import { FileText } from 'lucide-react';
+import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+
+function BookingDocuments({ id }: { id: string }) {
+  const docs = useWheelbaseBookingDocuments(id);
+  if (docs.isLoading) return <Skeleton className="h-5 w-48" />;
+  if (docs.isError) return <p className="text-xs text-destructive">{docs.error instanceof ApiError ? docs.error.message : 'Documents couldn’t be loaded.'}</p>;
+  if (!docs.data?.length) return <p className="text-xs text-muted-foreground">Wheelbase adds the receipt, agreement and condition forms as the trip moves on.</p>;
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {docs.data.map((d) => (
+        <li key={d.type}>
+          <a href={d.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline"><FileText className="h-3.5 w-3.5" />{d.label}</a>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const isDraft = (b: MyHubWheelbaseBooking) => b.state === 'pending' && /draft/i.test(b.status);
 
@@ -22,6 +40,7 @@ const COPY: Record<WheelbaseAction, { title: string; label: string; done: string
 /** The city's Wheelbase bookings: the hub answers requests and cancels trips here. */
 export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string) => string | undefined }) {
   const q = useMyHubWheelbaseBookings();
+  const [openDocs, setOpenDocs] = useState<string | null>(null);
   const act = useWheelbaseBookingAction();
   const confirm = useConfirm();
   const toast = useToast();
@@ -93,6 +112,12 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     {b.state === 'active' && (
                       <Button size="sm" variant="ghost" loading={busy} onClick={() => void ask(b, 'cancel')}>Cancel</Button>
                     )}
+                    {!isDraft(b) && (
+                      <button type="button" className="text-xs font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === b._id} onClick={() => setOpenDocs((d) => (d === b._id ? null : b._id))}>
+                        Documents
+                      </button>
+                    )}
+                    {openDocs === b._id && <div className="basis-full"><BookingDocuments id={b._id} /></div>}
                   </li>
                 );
               })}

@@ -710,11 +710,11 @@ export function registerEventSubscribers(): void {
   eventBus.subscribe(EVENTS.WHEELBASE_REQUEST_RECEIVED, async (e) => {
     const p = e.payload as { reservationId: string; hubId?: string; car: string; from: string; to: string; renterName?: string };
     const title = `New booking request: ${p.car}`;
-    const body = `${p.renterName ? `${p.renterName} asked` : 'A guest asked'} for ${p.from} to ${p.to}. Approve or decline it in your hub under Wheelbase bookings before it expires.`;
+    const body = `${p.renterName ? `${p.renterName} asked` : 'A guest asked'} for ${p.from} to ${p.to}. Approve or decline it in your hub under Trips before it expires.`;
     const hub = p.hubId ? await HubModel.findById(p.hubId).select('operatorUserId').lean<{ operatorUserId?: string }>() : null;
     if (hub?.operatorUserId) {
       await notificationService
-        .send({ userId: hub.operatorUserId, templateKey: 'hub.wheelbase_request', title, body, data: { reservationId: p.reservationId }, priority: 'high' })
+        .send({ userId: hub.operatorUserId, templateKey: 'hub.wheelbase_request', title, body, data: { reservationId: p.reservationId }, priority: 'high', deepLink: '/ops/trips' })
         .catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase request notice failed'));
       return;
     }

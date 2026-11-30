@@ -89,6 +89,16 @@ router.get(
   }),
 );
 
+// The trip's papers from Wheelbase (receipt, agreement, insurance certificate, condition and claim forms), for the city's own bookings only.
+router.get(
+  '/hub/wheelbase-bookings/:id/documents',
+  validate({ params: z.object({ id: z.string().regex(/^\d{1,20}$/) }) }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.documents({ hubId: req.principal!.hubId! }, req.params.id));
+  }),
+);
+
 // The city answers its own Wheelbase requests and cancels its own trips; Wheelbase emails the guest.
 router.post(
   '/hub/wheelbase-bookings/:id/:action',

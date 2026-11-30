@@ -8,7 +8,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { StatTile } from '@/components/ui/stat-tile';
 import { ErrorState } from '@/components/ui/states';
 import { useMyHub, useMyHubInsurance, useMyHubPayouts, holderTotals } from '~/features/hub/api';
-import { HubWheelbaseBookings } from '~/features/hub/wheelbase-bookings';
 import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE } from '@/features/insurance/labels';
 import { formatDate, formatMoney } from '@/lib/utils/format';
 import { bpsToPercent, DOCUMENT_LABEL, HUB_STATUS_LABEL, HUB_STATUS_TONE, PAYOUT_METHOD_LABEL, type DocumentKind, type HubStatus } from '@/features/hubs/types';
@@ -126,7 +125,6 @@ export default function MyHubPage() {
         </CardContent>
       </Card>
 
-      <HubWheelbaseBookings carName={(id) => insurance.data?.cars.find((c) => c.id === id)?.name} />
 
       <Card>
         <CardHeader><CardTitle>Delivery spots</CardTitle></CardHeader>
