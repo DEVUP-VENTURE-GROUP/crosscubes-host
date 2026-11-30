@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils/cn';
 
 
 /** Confirm an email or mobile number in place: send a code, type it, done. */
-function ContactStep({ channel, onDone }: { channel: 'email' | 'phone'; onDone: () => void }) {
+export function ContactStep({ channel, onDone }: { channel: 'email' | 'phone'; onDone: () => void }) {
   const toast = useToast();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState('');

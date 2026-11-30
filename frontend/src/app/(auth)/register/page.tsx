@@ -19,7 +19,8 @@ import { safeRedirect } from '@/lib/utils/safe-redirect';
 import { usePrograms } from '@/features/platform/config';
 
 const schema = z.object({
-  firstName: z.string().min(1, 'Required'),
+  firstName: z.string().trim().min(1, 'Required').max(60),
+  lastName: z.string().trim().min(1, 'Required').max(60),
   email: z.string().email('Enter a valid email'),
   password: z.string().min(8, 'At least 8 characters'),
   referralCode: z.string().optional(),
@@ -66,9 +67,14 @@ function RegisterInner() {
       )}
 
       <form onSubmit={handleSubmit((v) => registerMutation.mutate(v))} className="space-y-4">
-        <Field label="First name" htmlFor="firstName" error={formState.errors.firstName?.message}>
-          <Input id="firstName" autoComplete="given-name" {...register('firstName')} />
-        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="First name" htmlFor="firstName" error={formState.errors.firstName?.message}>
+            <Input id="firstName" autoComplete="given-name" {...register('firstName')} />
+          </Field>
+          <Field label="Last name" htmlFor="lastName" error={formState.errors.lastName?.message}>
+            <Input id="lastName" autoComplete="family-name" {...register('lastName')} />
+          </Field>
+        </div>
             <Field label="Email" htmlFor="email" error={formState.errors.email?.message}>
               <Input id="email" type="email" autoComplete="email" {...register('email')} />
             </Field>

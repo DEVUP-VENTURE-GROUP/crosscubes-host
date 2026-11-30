@@ -54,6 +54,13 @@ const tripBody = z.object({
       comment: z.string().trim().max(500).optional(),
     })
     .optional(),
+  guest: z
+    .object({
+      firstName: z.string().trim().min(1).max(60).optional(),
+      lastName: z.string().trim().min(1).max(60).optional(),
+      phone: z.string().trim().regex(/^\+?[\d\s()-]{7,20}$/, 'Enter a valid mobile number').optional(),
+    })
+    .optional(),
 });
 const bookingId = z.object({ id: z.string().regex(/^\d{1,20}$/) });
 

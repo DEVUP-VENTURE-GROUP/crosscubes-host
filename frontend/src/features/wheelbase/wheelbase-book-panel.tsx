@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck, Lock, Truck, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils/cn';
 import { useAuthStore } from '@/features/auth/store';
 import { usePlatformConfig, leadMinutes, bookingsOpen } from '@/features/platform/config';
 import { TripDatesField } from '@/features/vehicles/components/trip-dates-field';
+import { accountApi } from '@/features/account/api';
+import { ContactStep } from '@/features/account/booking-readiness';
 import { wheelbaseApi, type TripChoice, type WbDeliveryAddress } from './api';
 
 const day = (iso: string) => (iso ? iso.slice(0, 10) : '');
@@ -44,6 +46,17 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   const [deliver, setDeliver] = useState(false);
   const [address, setAddress] = useState<WbDeliveryAddress>(EMPTY_ADDRESS);
   const [deliveryTo, setDeliveryTo] = useState<WbDeliveryAddress | null>(null);
+  const [guest, setGuest] = useState({ firstName: '', lastName: '', phone: '' });
+  const qc = useQueryClient();
+  // Same query the session uses, so the account is read once.
+  const me = useQuery({ queryKey: ['me'], queryFn: () => accountApi.me(), enabled: status === 'authenticated', staleTime: 60_000 });
+  const needs = {
+    firstName: !!me.data && !me.data.firstName?.trim(),
+    lastName: !!me.data && !me.data.lastName?.trim(),
+    phone: !!me.data && !me.data.phone?.trim(),
+    email: !!me.data && me.data.emailVerified === false,
+  };
+  const detailsReady = (!needs.firstName || !!guest.firstName.trim()) && (!needs.lastName || !!guest.lastName.trim());
   const platform = usePlatformConfig();
   const open = bookingsOpen(platform.data);
   const terms = platform.data?.legal;
@@ -84,8 +97,12 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     retry: false,
   });
 
+  const guestPatch = Object.fromEntries(
+    (['firstName', 'lastName', 'phone'] as const).filter((k) => needs[k] && guest[k].trim()).map((k) => [k, guest[k].trim()]),
+  );
   const book = useMutation({
-    mutationFn: () => wheelbaseApi.book(choice),
+    mutationFn: () => wheelbaseApi.book({ ...choice, ...(Object.keys(guestPatch).length ? { guest: guestPatch } : {}) }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['me'] }),
     onSuccess: (r) => {
       if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
       else setSent(r.reservationId);
@@ -285,9 +302,23 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
           </span>
         </label>
       )}
+      {status === 'authenticated' && (needs.firstName || needs.lastName || needs.phone || needs.email) && (
+        <section aria-labelledby="wb-you" className="space-y-2 rounded-md border border-border p-3">
+          <h3 id="wb-you" className="text-sm font-semibold">Your details</h3>
+          <p className="text-xs text-muted-foreground">Asked once and saved to your account. Wheelbase uses them for your rental agreement.</p>
+          {(needs.firstName || needs.lastName) && (
+            <div className="grid grid-cols-2 gap-2">
+              {needs.firstName && <Input aria-label="First name" placeholder="First name" autoComplete="given-name" maxLength={60} value={guest.firstName} onChange={(e) => setGuest((g) => ({ ...g, firstName: e.target.value }))} />}
+              {needs.lastName && <Input aria-label="Last name" placeholder="Last name" autoComplete="family-name" maxLength={60} value={guest.lastName} onChange={(e) => setGuest((g) => ({ ...g, lastName: e.target.value }))} />}
+            </div>
+          )}
+          {needs.phone && <Input aria-label="Mobile number (optional)" placeholder="Mobile number (optional)" type="tel" autoComplete="tel" maxLength={20} value={guest.phone} onChange={(e) => setGuest((g) => ({ ...g, phone: e.target.value }))} />}
+          {needs.email && <ContactStep channel="email" onDone={() => void qc.invalidateQueries({ queryKey: ['me'] })} />}
+        </section>
+      )}
       {book.isError && <p role="alert" className="text-sm text-destructive">{err(book.error)}</p>}
       {!open.open && <p role="status" className="text-sm text-muted-foreground">{open.message}</p>}
-      <Button className="w-full" size="lg" disabled={!open.open || !q || quote.isFetching || (!!terms?.termsVersion && !agreed)} loading={book.isPending} onClick={onBook}>
+      <Button className="w-full" size="lg" disabled={!open.open || !q || quote.isFetching || (!!terms?.termsVersion && !agreed) || (status === 'authenticated' && !detailsReady)} loading={book.isPending} onClick={onBook}>
         {status === 'authenticated' ? 'Book this car' : 'Sign in to book'}
       </Button>
 

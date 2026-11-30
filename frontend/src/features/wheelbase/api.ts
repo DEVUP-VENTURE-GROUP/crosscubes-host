@@ -83,6 +83,7 @@ export interface TripChoice {
   discountCode?: string;
   acceptedTermsVersion?: string;
   delivery?: { address: WbDeliveryAddress; comment?: string };
+  guest?: { firstName?: string; lastName?: string; phone?: string };
 }
 
 export const wheelbaseApi = {

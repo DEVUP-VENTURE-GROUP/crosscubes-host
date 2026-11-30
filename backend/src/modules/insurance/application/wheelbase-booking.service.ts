@@ -105,6 +105,8 @@ export interface BookInput {
   acceptedTermsVersion?: string;
   /** Deliver to this address instead of pickup at the car's location; Wheelbase prices the fee. */
   delivery?: WbDelivery;
+  /** The guest's name and mobile, asked for in the booking box when the account lacks them; saved to the account. */
+  guest?: { firstName?: string; lastName?: string; phone?: string };
 }
 
 const deliveryOf = (input: BookInput) => (input.delivery ? { delivery: { ...input.delivery, address: { country: 'US', ...input.delivery.address } } } : {});
@@ -153,10 +155,10 @@ async function assertMayBook(userId: string, car: VehicleDoc, input: BookInput, 
   if (open >= cfg.booking.maxOpenPendingPerGuest) {
     throw new ConflictError('You have too many booking requests waiting. Finish or cancel one before requesting another.', 'TOO_MANY_OPEN_REQUESTS');
   }
-  if (!(await userService.profileStatus(userId)).complete) throw new ConflictError('Add a few details before your first trip.', 'PROFILE_INCOMPLETE');
-  if (!(await eligibilityService.evaluate(userId, new Date(`${input.end}T12:00:00Z`))).canRequest) {
-    throw new ForbiddenError('This account cannot book. Contact support.');
-  }
+  // Address, birth date and licence are collected and checked by Wheelbase at checkout, so the old CrossCubes profile gate is not repeated here.
+  const eligibility = await eligibilityService.evaluate(userId, new Date(`${input.end}T12:00:00Z`));
+  if (!eligibility.canRequest) throw new ForbiddenError('This account cannot book. Contact support.');
+  if (eligibility.blockers.includes('email_unverified')) throw new ConflictError('Confirm your email address to book.', 'EMAIL_UNVERIFIED');
   await wheelbaseInsuranceService.assertInsurable(car._id, userId, start);
 
   const risk = await riskService.evaluate({ userId, context: 'booking', ...ctx });
@@ -306,15 +308,16 @@ export const wheelbaseBookingService = {
     assertConfigured();
     assertTrip(input.start, input.end);
     const car = await bookableCar(input.vehicleId);
-    const user = await UserModel.findById(userId).select('name firstName lastName email phone emailVerified dateOfBirth').lean<{
-      name?: string; firstName?: string; lastName?: string; email?: string; phone?: string; emailVerified?: boolean; dateOfBirth?: string;
+    // Details typed in the booking box fill the account once, so the guest is never sent away to a profile page.
+    const patch = Object.fromEntries(Object.entries(input.guest ?? {}).map(([k, v]) => [k, v?.trim()]).filter(([, v]) => v));
+    if (Object.keys(patch).length) await userService.updateProfile(userId, patch);
+    const user = await UserModel.findById(userId).select('name firstName lastName email phone dateOfBirth').lean<{
+      name?: string; firstName?: string; lastName?: string; email?: string; phone?: string; dateOfBirth?: string;
     }>();
     if (!user) throw new NotFoundError('User');
-    const { contactVerification } = await platformConfigService.get();
-    if (!user.email) throw new ValidationError('Add your email address in your account before booking.');
-    if (contactVerification.requireEmail && !user.emailVerified) throw new ValidationError('Confirm your email address in your account before booking.');
+    if (!user.email) throw new ConflictError('Add your email address to book.', 'EMAIL_REQUIRED');
     const { first, last } = splitName(user);
-    if (!first || !last) throw new ValidationError('Add your first and last name in your account before booking.');
+    if (!first || !last) throw new ConflictError('Add your first and last name to book.', 'NAME_REQUIRED');
 
     const start = new Date(`${input.start}T12:00:00Z`);
     const end = new Date(`${input.end}T12:00:00Z`);

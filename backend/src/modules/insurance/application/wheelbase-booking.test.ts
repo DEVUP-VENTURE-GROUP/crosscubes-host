@@ -83,7 +83,7 @@ beforeEach(async () => {
   }));
   jest.spyOn(hubService, 'isLive').mockResolvedValue(true);
   jest.spyOn(userService, 'profileStatus').mockResolvedValue({ complete: true } as never);
-  jest.spyOn(eligibilityService, 'evaluate').mockResolvedValue({ canRequest: true, eligible: true } as never);
+  jest.spyOn(eligibilityService, 'evaluate').mockResolvedValue({ canRequest: true, eligible: true, blockers: [] } as never);
   jest.spyOn(riskService, 'evaluate').mockImplementation(async () => ({ action: risk, score: risk === 'deny' ? 99 : 0 }) as never);
   jest.spyOn(documentComplianceService, 'hasExpiredMandatoryDoc').mockResolvedValue(false);
   jest.spyOn(vehicleLifecycleService, 'isOperableForBooking').mockResolvedValue(true);
@@ -204,17 +204,23 @@ describe('booking on CrossCubes', () => {
   it('refuses a fleet account booking its own car, and a city that is not live', async () => {
     jest.spyOn(hubService, 'isLive').mockResolvedValueOnce(false);
     await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('not taking bookings in this area');
-    jest.spyOn(eligibilityService, 'evaluate').mockResolvedValueOnce({ canRequest: false } as never);
+    jest.spyOn(eligibilityService, 'evaluate').mockResolvedValueOnce({ canRequest: false, blockers: [] } as never);
     await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('cannot book');
     expect(api.createBooking).not.toHaveBeenCalled();
   });
 
-  it('asks for a confirmed email and a full name first', async () => {
-    await UserModel.updateOne({ _id: guestId }, { $set: { emailVerified: false } });
-    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('Confirm your email');
-    await UserModel.updateOne({ _id: guestId }, { $set: { emailVerified: true }, $unset: { lastName: 1 } });
-    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('first and last name');
+  it('asks for a confirmed email in place, using the shared eligibility rule', async () => {
+    jest.spyOn(eligibilityService, 'evaluate').mockResolvedValueOnce({ canRequest: true, eligible: false, blockers: ['email_unverified'] } as never);
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toMatchObject({ code: 'EMAIL_UNVERIFIED' });
     expect(api.createBooking).not.toHaveBeenCalled();
+  });
+
+  it('takes a missing name and mobile from the booking box, saves them to the account, and books', async () => {
+    await UserModel.updateOne({ _id: guestId }, { $unset: { lastName: 1, phone: 1 } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toMatchObject({ code: 'NAME_REQUIRED' });
+    await wheelbaseBookingService.book(guestId, { ...trip, guest: { lastName: ' Perez ', phone: '+1 555 555 0199' } });
+    expect(await UserModel.findById(guestId).lean()).toMatchObject({ firstName: 'Ana', lastName: 'Perez', phone: '+1 555 555 0199' });
+    expect(api.upsertCustomer).toHaveBeenCalledWith(expect.objectContaining({ first_name: 'Ana', last_name: 'Perez', phone: '+1 555 555 0199' }));
   });
 
   it('refuses a car that is not insured, and past or backwards dates', async () => {
