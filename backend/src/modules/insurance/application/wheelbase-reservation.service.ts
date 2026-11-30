@@ -66,7 +66,8 @@ export const wheelbaseReservationService = {
     const vehicle = await VehicleModel.findOne({ 'wheelbase.rentalId': rentalId, deletedAt: null }).select('_id hubId make model year').lean<{ _id: string; hubId?: string; make?: string; model?: string; year?: number }>();
     const state = reservationState(input.status);
     const amountCents = extra.money?.subtotalCents;
-    if (existing && existing.sourceUpdatedAt && input.updatedAt && +existing.sourceUpdatedAt === +input.updatedAt && existing.state === state) {
+    const newRefundRead = extra.money?.refundedCents !== undefined && existing?.money?.refundedCents === undefined;
+    if (existing && !newRefundRead && existing.sourceUpdatedAt && input.updatedAt && +existing.sourceUpdatedAt === +input.updatedAt && existing.state === state) {
       return { reservationId: existing._id, state, linked: !!existing.vehicleId, ignored: 'unchanged' };
     }
 

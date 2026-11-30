@@ -269,9 +269,11 @@ export const wheelbaseBookingService = {
       (await WheelbaseReservationModel.find({ _id: { $in: parsed.map((r) => r.input.reservationId) } }).select('status state sourceUpdatedAt money').lean<Pick<WheelbaseReservationDoc, '_id' | 'status' | 'state' | 'sourceUpdatedAt' | 'money'>[]>())
         .map((r) => [r._id, r]),
     );
-    const changed = parsed.filter(({ input }) => {
+    const changed = parsed.filter(({ input, extra }) => {
       const k = known.get(input.reservationId);
-      return !k || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
+      // A paid booking whose refunds were never read gets read once, so older trips fill in too.
+      const refundsUnread = (extra.money?.paidCents ?? 0) > 0 && k?.money?.refundedCents === undefined;
+      return !k || refundsUnread || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
     });
 
     await mapLimit(changed, PAYMENT_CONCURRENCY, async ({ input, extra }) => {

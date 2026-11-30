@@ -187,6 +187,17 @@ describe('reading at scale', () => {
     expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'cancelled', money: { paidCents: 22000, refundedCents: 15000 } });
   });
 
+  it('reads refunds once for a paid booking stored before refunds were tracked', async () => {
+    const paid = booking({ id: 7, status: 'imminent', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } });
+    await WheelbaseReservationModel.create({ _id: '7', rentalId: 504956, status: 'imminent', state: 'active', period: { start: new Date('2026-12-10T12:00:00Z'), end: new Date('2026-12-12T12:00:00Z') }, sourceUpdatedAt: new Date(paid.updated_at!), money: { subtotalCents: 20000, taxCents: 2000, depositCents: 0, totalCents: 22000, paidCents: 22000 } });
+    api.listBookings.mockResolvedValue([paid]);
+    api.payments.mockResolvedValue([{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(5000) }]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await WheelbaseReservationModel.findById('7').lean()).toMatchObject({ money: { refundedCents: 5000 } });
+    await wheelbaseBookingService.syncBookings(new Date(NOW.getTime() + 60_000));
+    expect(api.payments).toHaveBeenCalledTimes(1);
+  });
+
   it('adds up refunds from charges, or else from settled refund entries', () => {
     expect(refundedCents([{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(100), refunded: money(40) }])).toBe(40);
     expect(refundedCents([
