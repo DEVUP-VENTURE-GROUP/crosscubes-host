@@ -19,6 +19,8 @@ import { ExtendTrip } from '@/features/bookings/components/extend-trip';
 import { tripApi } from '@/features/trips/api';
 import { usePlatformConfig } from '@/features/platform/config';
 import { formatMoney, formatDateTime } from '@/lib/utils/format';
+import { WheelbaseTrips } from '@/features/wheelbase/wheelbase-trips';
+import { wheelbaseApi } from '@/features/wheelbase/api';
 
 /** What the guest should do or expect next, per status - the "what happens now" of each trip. */
 
@@ -28,6 +30,7 @@ function BookingsList() {
   const qc = useQueryClient();
   const { data, isLoading, isError, refetch } = useMyBookings('guest');
   const cancel = useCancelBooking();
+  const wbTrips = useQuery({ queryKey: ['wb-trips'], queryFn: wheelbaseApi.mine, staleTime: 30_000 });
   const completePayment = useCompletePayment();
   // Only a loaded config that says host-only hides the guest's own start.
   const hostOnlyStart = usePlatformConfig().data?.handover?.hostOnlyStart === true;
@@ -65,7 +68,7 @@ function BookingsList() {
     );
   if (isError) return <ErrorState message="Couldn't load your trips." retry={() => refetch()} />;
   if (!data || data.length === 0)
-    return <EmptyState title="No trips yet" description="Book a vehicle to see it here." />;
+    return wbTrips.data?.length ? null : <EmptyState title="No trips yet" description="Book a vehicle to see it here." />;
 
 
   return (
@@ -260,6 +263,7 @@ export default function BookingsPage() {
     <AuthGuard>
       <div className="space-y-6">
         <h1 className="display text-display-sm">Your trips</h1>
+        <WheelbaseTrips />
         <BookingsList />
       </div>
     </AuthGuard>

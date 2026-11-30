@@ -1,0 +1,106 @@
+import { Router, type Request } from 'express';
+import rateLimit, { type Store } from 'express-rate-limit';
+import RedisStore from 'rate-limit-redis';
+import { z } from 'zod';
+import { config } from '../../../config';
+import { redis, isRedisHealthy } from '../../../infrastructure/cache/redis.client';
+import { asyncHandler } from '../../../shared/middleware/async-handler';
+import { authenticate } from '../../../shared/middleware/authenticate';
+import { authorize } from '../../../shared/middleware/authorize';
+import { validate } from '../../../shared/middleware/validate';
+import { sendSuccess, sendCreated } from '../../../shared/http/api-response';
+import { wheelbaseBookingService, type BookInput } from '../application/wheelbase-booking.service';
+
+const router = Router();
+
+const storeFor = (prefix: string): Store | undefined =>
+  config.isProd && isRedisHealthy() ? new RedisStore({ prefix, sendCommand: (...args: string[]) => redis.call(...(args as [string, ...string[]])) as Promise<never> }) : undefined;
+
+const limiter = (prefix: string, windowMs: number, limit: number) =>
+  rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: storeFor(prefix),
+    keyGenerator: (req: Request) => req.principal?.userId ?? req.ip ?? 'unknown',
+    message: { success: false, error: { code: 'TOO_MANY_REQUESTS', message: 'Too many tries. Please wait a minute and try again.' } },
+    skip: () => !config.isProd,
+  });
+
+// Every quote is a live Wheelbase call, so prices are capped per visitor to protect the shared API allowance.
+const quoteLimiter = limiter('rl:wbquote:', 60_000, 30);
+const bookLimiter = limiter('rl:wbbook:', 60 * 60_000, 20);
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const id = z.string().trim().min(1).max(64);
+const tripBody = z.object({
+  vehicleId: id,
+  start: day,
+  end: day,
+  insuranceOptionId: z.string().trim().min(1).max(80).optional(),
+  addons: z.array(z.object({ id: z.number().int().positive(), quantity: z.number().int().min(1).max(100) })).max(50).optional(),
+  discountCode: z.string().trim().min(1).max(40).optional(),
+  acceptedTermsVersion: z.string().trim().min(1).max(40).optional(),
+});
+
+router.get(
+  '/vehicles/:id/options',
+  quoteLimiter,
+  validate({ params: z.object({ id }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseBookingService.options(req.params.id));
+  }),
+);
+
+router.post(
+  '/quote',
+  quoteLimiter,
+  validate({ body: tripBody }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    sendSuccess(res, await wheelbaseBookingService.quote(req.body as BookInput));
+  }),
+);
+
+router.post(
+  '/bookings',
+  authenticate,
+  authorize('booking:create'),
+  bookLimiter,
+  validate({ body: tripBody }),
+  asyncHandler(async (req, res) => {
+    sendCreated(
+      res,
+      await wheelbaseBookingService.book(req.principal!.userId, req.body as BookInput, {
+        deviceFingerprint: req.device?.fingerprint,
+        ip: req.device?.ip,
+        userAgent: req.device?.userAgent,
+        platform: req.device?.platform,
+        emulator: req.device?.emulator,
+        rooted: req.device?.rooted,
+      }),
+    );
+  }),
+);
+
+router.get(
+  '/bookings/mine',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.mine(req.principal!.userId));
+  }),
+);
+
+router.post(
+  '/bookings/:id/pay-link',
+  authenticate,
+  bookLimiter,
+  validate({ params: z.object({ id: z.string().regex(/^\d{1,20}$/) }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseBookingService.payLink(req.principal!.userId, req.params.id));
+  }),
+);
+
+export const wheelbaseBookingRoutes = router;

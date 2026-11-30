@@ -141,8 +141,10 @@ export const envSchema = z.object({
   OPENROUTER_API_KEY: optional(z.string()),
   // Wheelbase dealer account the fleet's insurance is read from; kept out of the source.
   WHEELBASE_DEALER_ID: optional(z.string().regex(/^\d{1,20}$/)),
-  // Shared with the Zapier zap that forwards Wheelbase reservations; without it the receiver refuses every call.
-  WHEELBASE_WEBHOOK_SECRET: optional(z.string().min(32)),
+  // Wheelbase Partner API secret key (Dashboard -> API keys); the client id and secret let the server get a new token when it expires.
+  WHEELBASE_ACCESS_TOKEN: optional(z.string().min(20)),
+  WHEELBASE_API_CLIENT_ID: optional(z.string().min(5)),
+  WHEELBASE_API_SECRET: optional(z.string().min(20)),
   /** Second key, tried only when the primary fails on auth, rate limit or credit. */
   OPENROUTER_API_KEY_FALLBACK: optional(z.string()),
   /** Default model. Vision-capable, because damage review reads photographs. */

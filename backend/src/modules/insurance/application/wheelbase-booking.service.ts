@@ -1,0 +1,366 @@
+import { createHash } from 'node:crypto';
+import { ConflictError, ExternalServiceError, ForbiddenError, NotFoundError, ValidationError } from '../../../core/errors/app-error';
+import { logger } from '../../../infrastructure/logging/logger';
+import { VehicleModel, type VehicleDoc } from '../../vehicles/infrastructure/vehicle.model';
+import { UserModel } from '../../users/infrastructure/user.model';
+import { platformConfigService } from '../../platform-config/application/platform-config.service';
+import { hubService } from '../../hubs/application/hub.service';
+import { hostService } from '../../hosts/application/host.service';
+import { documentComplianceService } from '../../documents/application/document-compliance.service';
+import { vehicleLifecycleService } from '../../vehicles/application/vehicle-lifecycle.service';
+import { userService } from '../../users/application/user.service';
+import { userRepository } from '../../users/infrastructure/user.repository';
+import { eligibilityService } from '../../bookings/application/eligibility.service';
+import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
+import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbQuote } from '../infrastructure/wheelbase-api.client';
+import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
+import { wheelbaseReservationService, reservationState } from './wheelbase-reservation.service';
+import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_TRIP_DAYS = 365;
+
+const cents = (m?: Money | null) => (m && Number.isFinite(m.value) ? Math.round(m.value) : 0);
+
+export function moneyOf(b: Pick<WbBooking, 'totals' | 'payment'>): WheelbaseMoney | undefined {
+  if (!b.totals) return undefined;
+  return {
+    subtotalCents: cents(b.totals.subtotal),
+    taxCents: cents(b.totals.tax_total),
+    depositCents: cents(b.totals.security_deposit),
+    totalCents: cents(b.totals.total),
+    ...(b.payment ? { paidCents: cents(b.payment.total_paid), balanceCents: cents(b.payment.balance) } : {}),
+  };
+}
+
+/** One Partner API booking in the shape the reservations store keeps. */
+export function fromApi(b: WbBooking) {
+  const start = b.dates?.start_date ?? b.start_date ?? '';
+  const end = b.dates?.end_date ?? b.end_date ?? '';
+  const name = [b.renter?.first_name, b.renter?.last_name].filter(Boolean).join(' ').trim();
+  return {
+    input: {
+      reservationId: String(b.id),
+      rentalId: String(b.listing?.id ?? ''),
+      status: b.status,
+      from: new Date(`${start}T12:00:00Z`),
+      to: new Date(`${end}T12:00:00Z`),
+      currency: (b.totals?.total.currency ?? 'USD').toUpperCase(),
+      renterName: name ? name.slice(0, 120) : undefined,
+      updatedAt: b.updated_at ? new Date(b.updated_at) : undefined,
+      amount: undefined,
+    },
+    extra: {
+      money: moneyOf(b),
+      sourceCreatedAt: b.created_at ? new Date(b.created_at) : undefined,
+      listingName: b.listing?.name?.slice(0, 200),
+    },
+    valid: !!b.listing?.id && DAY.test(start) && DAY.test(end) && end >= start,
+  };
+}
+
+function assertTrip(start: string, end: string): void {
+  if (!DAY.test(start) || !DAY.test(end)) throw new ValidationError('Choose pickup and return dates.');
+  if (end <= start) throw new ValidationError('Return must be after pickup.');
+  // A day of slack so a guest west of UTC can still pick their own today.
+  const earliest = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  if (start < earliest) throw new ValidationError('Pickup can’t be in the past.');
+  if ((Date.parse(end) - Date.parse(start)) / 86_400_000 > MAX_TRIP_DAYS) throw new ValidationError('Trips can be at most a year long.');
+}
+
+/** Turns a Wheelbase refusal into words a guest can act on; anything unexpected stays a generic upstream error. */
+function guestError(err: unknown, fallback: string): never {
+  if (err instanceof WheelbaseApiError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403) {
+    throw new ConflictError(err.upstreamMessage || fallback, 'WHEELBASE_REFUSED');
+  }
+  if (err instanceof WheelbaseApiError || err instanceof ExternalServiceError) {
+    logger.warn({ err: (err as Error).message }, 'wheelbase api call failed');
+    throw new ExternalServiceError(fallback);
+  }
+  throw err;
+}
+
+/** The car a guest may book here: listed, verified, insured, and tied to a Wheelbase listing. */
+async function bookableCar(vehicleId: string): Promise<VehicleDoc & { wheelbase: { rentalId: number } }> {
+  const { insurance } = await platformConfigService.get();
+  const v = await VehicleModel.findOne({ _id: vehicleId, deletedAt: null }).lean<VehicleDoc>();
+  if (!v) throw new NotFoundError('Vehicle');
+  const ok = v.status === 'listed' && v.verificationStatus === 'verified' && isInsuredForBooking(v.wheelbase, insurance.requireApproved) && !!v.wheelbase?.rentalId;
+  if (!ok) throw new ConflictError('This car isn’t available to book right now. Please choose another car.', 'NOT_BOOKABLE');
+  return v as VehicleDoc & { wheelbase: { rentalId: number } };
+}
+
+function assertConfigured(): void {
+  if (!wheelbaseApiConfigured()) throw new ConflictError('Booking on CrossCubes isn’t switched on yet.', 'WHEELBASE_API_OFF');
+}
+
+export interface BookInput {
+  vehicleId: string;
+  start: string;
+  end: string;
+  insuranceOptionId?: string;
+  addons?: { id: number; quantity: number }[];
+  discountCode?: string;
+  /** The Terms version the guest ticked; must be the current one. */
+  acceptedTermsVersion?: string;
+}
+
+/** Who is booking and from where, for the risk check and the Terms record. */
+export type BookingContext = Omit<RiskContextInput, 'userId' | 'context'>;
+
+async function hostUserId(hostId: string): Promise<string | null> {
+  try {
+    return (await hostService.getById(hostId)).userId;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every rule a CrossCubes booking has always had, checked before Wheelbase is asked: bookings switched on, the car and
+ * its city able to take a trip, the guest allowed to book it, and the risk check. Dates, prices and the ID check are
+ * Wheelbase's, so they are not repeated here.
+ */
+async function assertMayBook(userId: string, car: VehicleDoc, input: BookInput, ctx: BookingContext): Promise<void> {
+  const cfg = await platformConfigService.get();
+  if (cfg.booking.guestBookingsEnabled === false) {
+    throw new ConflictError(cfg.booking.guestBookingsPausedMessage || 'We’re not taking new bookings right now. Please check back soon.', 'BOOKINGS_PAUSED');
+  }
+  if (input.acceptedTermsVersion !== cfg.legal.termsVersion) {
+    throw new ConflictError('Please review and accept the current Terms & Conditions to continue.', 'TERMS_OUTDATED');
+  }
+  if (!car.hubId || !(await hubService.isLive(car.hubId))) throw new ConflictError('We’re not taking bookings in this area yet.', 'HUB_NOT_LIVE');
+  if (await documentComplianceService.hasExpiredMandatoryDoc(car._id)) {
+    throw new ConflictError('This car is temporarily unavailable while its documents are renewed.', 'DOCS_EXPIRED');
+  }
+  if (!(await vehicleLifecycleService.isOperableForBooking(car._id))) throw new ConflictError('This car is temporarily out of service.', 'VEHICLE_OUT_OF_SERVICE');
+  if (car.hostId && userId === (await hostUserId(car.hostId))) throw new ForbiddenError('You cannot book your own vehicle');
+
+  const start = new Date(`${input.start}T12:00:00Z`);
+  // Wheelbase hands cars over at midday local time, so notice is measured to the end of the pickup day at the latest.
+  const noticeMinutes = Math.max(cfg.booking.minLeadMinutes, (car.listing?.advanceNoticeHours ?? 0) * 60);
+  if (noticeMinutes > 0 && new Date(`${input.start}T23:59:59Z`).getTime() < Date.now() + noticeMinutes * 60_000) {
+    const label = noticeMinutes % 60 === 0 ? `${noticeMinutes / 60} hour${noticeMinutes === 60 ? '' : 's'}` : `${noticeMinutes} minutes`;
+    throw new ConflictError(`This car must be booked at least ${label} before pickup. Pick a later date.`, 'ADVANCE_NOTICE');
+  }
+
+  const open = await WheelbaseReservationModel.countDocuments({ userId, state: 'pending' });
+  if (open >= cfg.booking.maxOpenPendingPerGuest) {
+    throw new ConflictError('You have too many booking requests waiting. Finish or cancel one before requesting another.', 'TOO_MANY_OPEN_REQUESTS');
+  }
+  if (!(await userService.profileStatus(userId)).complete) throw new ConflictError('Add a few details before your first trip.', 'PROFILE_INCOMPLETE');
+  if (!(await eligibilityService.evaluate(userId, new Date(`${input.end}T12:00:00Z`))).canRequest) {
+    throw new ForbiddenError('This account cannot book. Contact support.');
+  }
+  await wheelbaseInsuranceService.assertInsurable(car._id, userId, start);
+
+  const risk = await riskService.evaluate({ userId, context: 'booking', ...ctx });
+  // Deliberately vague: naming the signal that caught someone tunes their next attempt.
+  if (risk.action === 'deny') throw new ForbiddenError('We could not complete this booking. Contact support.');
+  if (risk.action === 'review') {
+    await userRepository.setStatus(userId, 'under_review', { reason: `Risk review (score ${risk.score}) at booking`, by: 'system' });
+    throw new ForbiddenError('We need to check a few things before confirming this booking. We will be in touch shortly.');
+  }
+}
+
+const splitName = (u: { name?: string; firstName?: string; lastName?: string }) => {
+  const parts = (u.name ?? '').trim().split(/\s+/).filter(Boolean);
+  const first = (u.firstName ?? '').trim() || parts[0] || '';
+  const last = (u.lastName ?? '').trim() || (parts.length > 1 ? parts.slice(1).join(' ') : '');
+  return { first: first.slice(0, 100), last: last.slice(0, 100) };
+};
+
+const OPEN_STATES = ['pending', 'active'] as const;
+
+function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>) {
+  return {
+    id: r._id,
+    vehicleId: r.vehicleId ?? null,
+    car: car ? `${car.year} ${car.make} ${car.model}` : (r.listingName ?? 'Your car'),
+    photoUrl: car?.photos?.[0]?.url ?? null,
+    start: r.period.start.toISOString().slice(0, 10),
+    end: r.period.end.toISOString().slice(0, 10),
+    status: r.status,
+    state: r.state,
+    currency: r.currency,
+    money: r.money ?? null,
+    canPay: (OPEN_STATES as readonly string[]).includes(r.state) && (r.money?.balanceCents ?? 1) > 0,
+  };
+}
+
+export const wheelbaseBookingService = {
+  configured: wheelbaseApiConfigured,
+
+  /** Reads every booking on the dealer's cars into CrossCubes. Returns null when the API is not set up. */
+  async syncBookings(now = new Date()): Promise<{ bookings: number; changed: number } | null> {
+    if (!wheelbaseApiConfigured()) return null;
+    const rows = await wheelbaseApi.listBookings();
+    let changed = 0;
+    for (const b of rows) {
+      const { input, extra, valid } = fromApi(b);
+      if (!valid) continue;
+      try {
+        const r = await wheelbaseReservationService.ingest(input, extra, now);
+        if (!r.ignored) changed += 1;
+      } catch (err) {
+        logger.warn({ reservationId: b.id, err: (err as Error).message }, 'wheelbase booking ingest failed');
+      }
+    }
+    return { bookings: rows.length, changed };
+  },
+
+  /** Protection tiers and extras Wheelbase offers on this car. */
+  async options(vehicleId: string) {
+    assertConfigured();
+    const car = await bookableCar(vehicleId);
+    try {
+      const [insurance, addons] = await Promise.all([wheelbaseApi.insuranceOptions(car.wheelbase.rentalId), wheelbaseApi.addons(car.wheelbase.rentalId)]);
+      return {
+        insurance: insurance
+          .sort((a, b) => a.tier - b.tier)
+          .map((o) => ({ id: o.id, name: o.name, isDefault: o.is_default, description: o.description, disclaimer: o.disclaimer, pricePerDay: o.price_per_day, deductible: o.deductible, features: o.features })),
+        addons: addons.map((a) => ({ id: a.id, name: a.name, description: a.description, price: a.price, daily: a.daily, percent: a.pricing_type === 'percent_of_rental' ? a.percent : 0, maxQuantity: a.max_quantity })),
+      };
+    } catch (err) {
+      return guestError(err, 'Protection options couldn’t be loaded. Please try again.');
+    }
+  },
+
+  /** Wheelbase's full price for the trip. Reserves nothing. */
+  async quote(input: BookInput): Promise<WbQuote> {
+    assertConfigured();
+    assertTrip(input.start, input.end);
+    const car = await bookableCar(input.vehicleId);
+    try {
+      return await wheelbaseApi.quote({
+        listing_id: car.wheelbase.rentalId,
+        start_date: input.start,
+        end_date: input.end,
+        ...(input.insuranceOptionId ? { insurance_option_id: input.insuranceOptionId } : {}),
+        ...(input.addons?.length ? { addons: input.addons } : {}),
+        ...(input.discountCode ? { discount_code: input.discountCode } : {}),
+      });
+    } catch (err) {
+      return guestError(err, 'The price couldn’t be worked out. Please try again.');
+    }
+  },
+
+  /**
+   * Places the guest's request in Wheelbase under their own customer record and returns the Wheelbase checkout,
+   * where they pay, sign and are checked. Asking twice for the same trip returns the same booking.
+   */
+  async book(userId: string, input: BookInput, ctx: BookingContext = {}): Promise<{ reservationId: string; checkoutUrl: string | null }> {
+    assertConfigured();
+    assertTrip(input.start, input.end);
+    const car = await bookableCar(input.vehicleId);
+    const user = await UserModel.findById(userId).select('name firstName lastName email phone emailVerified dateOfBirth').lean<{
+      name?: string; firstName?: string; lastName?: string; email?: string; phone?: string; emailVerified?: boolean; dateOfBirth?: string;
+    }>();
+    if (!user) throw new NotFoundError('User');
+    const { contactVerification } = await platformConfigService.get();
+    if (!user.email) throw new ValidationError('Add your email address in your account before booking.');
+    if (contactVerification.requireEmail && !user.emailVerified) throw new ValidationError('Confirm your email address in your account before booking.');
+    const { first, last } = splitName(user);
+    if (!first || !last) throw new ValidationError('Add your first and last name in your account before booking.');
+
+    const start = new Date(`${input.start}T12:00:00Z`);
+    const end = new Date(`${input.end}T12:00:00Z`);
+    // A double click or a retry reopens the guest's own request for the same trip instead of making a second one.
+    const open = await WheelbaseReservationModel.findOne({ userId, rentalId: car.wheelbase.rentalId, 'period.start': start, 'period.end': end, state: { $in: OPEN_STATES } }).lean<WheelbaseReservationDoc>();
+    if (open) return { reservationId: open._id, checkoutUrl: await this.linkFor(open) };
+    await assertMayBook(userId, car, input, ctx);
+    const { legal } = await platformConfigService.get();
+
+    // Earlier closed requests for the same trip are counted in, so asking again after a decline is a new booking, not a replay of the old one.
+    const earlier = await WheelbaseReservationModel.countDocuments({ userId, rentalId: car.wheelbase.rentalId, 'period.start': start, 'period.end': end });
+    const key = createHash('sha256')
+      .update([userId, car.wheelbase.rentalId, input.start, input.end, input.insuranceOptionId ?? '', JSON.stringify(input.addons ?? []), input.discountCode ?? '', earlier].join('|'))
+      .digest('hex');
+    let booking: WbBooking;
+    let customerId: number;
+    try {
+      const customer = await wheelbaseApi.upsertCustomer({
+        first_name: first,
+        last_name: last,
+        email: user.email,
+        ...(user.phone ? { phone: user.phone.slice(0, 30) } : {}),
+        ...(user.dateOfBirth && DAY.test(user.dateOfBirth) ? { birthdate: user.dateOfBirth } : {}),
+      });
+      customerId = customer.id;
+      booking = await wheelbaseApi.createBooking(
+        {
+          listing_id: car.wheelbase.rentalId,
+          start_date: input.start,
+          end_date: input.end,
+          customer_id: customer.id,
+          ...(input.insuranceOptionId ? { insurance_option_id: input.insuranceOptionId } : {}),
+          ...(input.addons?.length ? { addons: input.addons } : {}),
+          ...(input.discountCode ? { discount_code: input.discountCode } : {}),
+        },
+        key,
+      );
+    } catch (err) {
+      return guestError(err, 'Your booking couldn’t be placed. Please try again.');
+    }
+
+    const { input: row, extra } = fromApi({ ...booking, listing: booking.listing ?? { id: car.wheelbase.rentalId, name: car.listing?.title ?? '' } });
+    await wheelbaseReservationService.ingest(
+      { ...row, from: start, to: end, rentalId: String(car.wheelbase.rentalId), renterName: `${first} ${last}`.slice(0, 120) },
+      { ...extra, userId, customerId, sourceCreatedAt: new Date(), terms: { version: legal.termsVersion, acceptedAt: new Date(), ...(ctx.ip ? { ip: ctx.ip } : {}) } },
+    );
+    const saved = await WheelbaseReservationModel.findById(String(booking.id)).lean<WheelbaseReservationDoc>();
+    return { reservationId: String(booking.id), checkoutUrl: saved ? await this.linkFor(saved) : null };
+  },
+
+  /** A fresh Wheelbase checkout link: the full checkout for a request, the payment step once approved. Null if Wheelbase refuses one. */
+  async linkFor(r: WheelbaseReservationDoc): Promise<string | null> {
+    try {
+      const link = await wheelbaseApi.checkoutLink(Number(r._id), r.state === 'pending' ? 'booking' : 'payment');
+      return /^https:\/\//.test(link.url) ? link.url : null;
+    } catch (err) {
+      logger.warn({ reservationId: r._id, err: (err as Error).message }, 'wheelbase checkout link refused');
+      return null;
+    }
+  },
+
+  /** The guest's own trips booked on CrossCubes, newest pickup first. */
+  async mine(userId: string) {
+    const rows = await WheelbaseReservationModel.find({ userId }).sort({ 'period.start': -1 }).limit(100).lean<WheelbaseReservationDoc[]>();
+    const ids = [...new Set(rows.map((r) => r.vehicleId).filter((v): v is string => !!v))];
+    const cars = new Map(
+      (await VehicleModel.find({ _id: { $in: ids } }).select('photos make model year').lean<Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>[]>()).map((c) => [c._id, c]),
+    );
+    return rows.map((r) => guestView(r, r.vehicleId ? cars.get(r.vehicleId) : undefined));
+  },
+
+  /** A new checkout link for the guest's own open trip. */
+  async payLink(userId: string, reservationId: string): Promise<{ checkoutUrl: string }> {
+    assertConfigured();
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    if (!r) throw new NotFoundError('Booking');
+    if (!(OPEN_STATES as readonly string[]).includes(r.state)) throw new ConflictError('This booking is closed.', 'BOOKING_CLOSED');
+    const url = await this.linkFor(r);
+    if (!url) throw new ExternalServiceError('Wheelbase couldn’t open the payment page just now. Please try again, or contact us.');
+    return { checkoutUrl: url };
+  },
+
+  /** Staff approve, decline or cancel a booking in Wheelbase; the guest is emailed by Wheelbase and the row refreshes at once. */
+  async act(reservationId: string, action: 'approve' | 'decline' | 'cancel', reason?: string) {
+    assertConfigured();
+    const r = await WheelbaseReservationModel.findById(reservationId).lean<WheelbaseReservationDoc>();
+    if (!r) throw new NotFoundError('Booking');
+    if (action !== 'cancel' && r.state !== 'pending') throw new ConflictError('Only a request waiting for an answer can be approved or declined.', 'NOT_PENDING');
+    if (action === 'cancel' && r.state !== 'active' && r.state !== 'pending') throw new ConflictError('This booking is already closed.', 'BOOKING_CLOSED');
+    let b: WbBooking;
+    try {
+      await wheelbaseApi.transition(Number(reservationId), action, { ...(reason ? { reason } : {}), notify: true });
+      b = await wheelbaseApi.getBooking(Number(reservationId));
+    } catch (err) {
+      if (err instanceof WheelbaseApiError && err.status >= 400 && err.status < 500) throw new ConflictError(err.upstreamMessage, 'WHEELBASE_REFUSED');
+      throw err;
+    }
+    const { input, extra, valid } = fromApi(b);
+    if (valid) await wheelbaseReservationService.ingest(input, { ...extra, ...(r.userId ? { userId: r.userId } : {}) });
+    return { reservationId, status: b.status, state: reservationState(b.status) };
+  },
+};

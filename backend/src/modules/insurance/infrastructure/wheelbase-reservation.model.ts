@@ -1,7 +1,17 @@
 import { Schema, model } from 'mongoose';
 import { hubScoped } from '../../../shared/tenancy/hub-scoped.plugin';
 
-export type WheelbaseReservationState = 'active' | 'completed' | 'cancelled';
+/** pending: a request not yet approved and paid; it holds no dates and counts toward no statement. */
+export type WheelbaseReservationState = 'pending' | 'active' | 'completed' | 'cancelled';
+
+export interface WheelbaseMoney {
+  subtotalCents: number;
+  taxCents: number;
+  depositCents: number;
+  totalCents: number;
+  paidCents?: number;
+  balanceCents?: number;
+}
 
 export interface WheelbaseReservationDoc {
   /** The Wheelbase reservation id. */
@@ -14,11 +24,23 @@ export interface WheelbaseReservationDoc {
   status: string;
   state: WheelbaseReservationState;
   period: { start: Date; end: Date };
-  /** Rental price before tax and insurance, as Wheelbase reports it. */
+  /** Rental price before tax, as Wheelbase reports it; what city statements count. */
   amountCents?: number;
   currency: string;
   renterName?: string;
   sourceUpdatedAt?: Date;
+  /** When the request was made in Wheelbase. */
+  sourceCreatedAt?: Date;
+  /** Where the row came from; older rows came through the retired Zapier feed. */
+  source?: 'zapier' | 'api';
+  /** The CrossCubes Terms the guest accepted when booking here. */
+  acceptedTerms?: { version: string; acceptedAt: Date; ip?: string };
+  /** The CrossCubes guest, when the booking was made on CrossCubes. */
+  userId?: string;
+  /** The Wheelbase customer record the booking is under. */
+  customerId?: number;
+  listingName?: string;
+  money?: WheelbaseMoney;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,12 +51,26 @@ const schema = new Schema<WheelbaseReservationDoc>(
     rentalId: { type: Number, required: true },
     vehicleId: { type: String, index: true },
     status: { type: String, required: true },
-    state: { type: String, required: true, enum: ['active', 'completed', 'cancelled'] },
+    state: { type: String, required: true, enum: ['pending', 'active', 'completed', 'cancelled'] },
     period: { start: { type: Date, required: true }, end: { type: Date, required: true } },
     amountCents: Number,
     currency: { type: String, default: 'USD' },
     renterName: String,
     sourceUpdatedAt: Date,
+    sourceCreatedAt: Date,
+    source: { type: String, enum: ['zapier', 'api'] },
+    userId: { type: String, index: true },
+    customerId: Number,
+    listingName: String,
+    acceptedTerms: { version: String, acceptedAt: Date, ip: String },
+    money: {
+      subtotalCents: Number,
+      taxCents: Number,
+      depositCents: Number,
+      totalCents: Number,
+      paidCents: Number,
+      balanceCents: Number,
+    },
   },
   { timestamps: true, _id: false, collection: 'wheelbase_reservations' },
 );

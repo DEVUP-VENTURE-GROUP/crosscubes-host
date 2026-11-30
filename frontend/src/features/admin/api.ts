@@ -459,24 +459,31 @@ export interface WheelbaseCarRow {
   suggestions: number[];
 }
 
-/** A trip booked and paid in Wheelbase, as the Zapier feed reported it. */
+/** A Wheelbase booking or request, read from the Partner API. */
 export interface WheelbaseReservationRow {
   _id: string;
   rentalId: number;
   vehicleId?: string;
   hubId?: string;
   status: string;
-  state: 'active' | 'completed' | 'cancelled';
+  state: 'pending' | 'active' | 'completed' | 'cancelled';
   period: { start: string; end: string };
   amountCents?: number;
   currency: string;
   renterName?: string;
+  source?: 'zapier' | 'api';
+  userId?: string;
+  listingName?: string;
+  money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number };
+  sourceCreatedAt?: string;
   updatedAt: string;
 }
 
 export interface WheelbaseOverview {
   dealerId: string;
   settings: { requireApproved: boolean; enforceMinAge: boolean; autoLink: boolean; importListings: boolean; syncMinutes: number; calendarDays: number; missingGraceHours: number; staleAlertHours: number };
+  /** True when the server holds a Wheelbase Partner API key. */
+  apiConfigured: boolean;
   sync: { lastRunAt?: string; lastOkAt?: string; lastError?: 'not_set_up' | 'unreachable'; lastResult?: WheelbaseSyncResult } | null;
   error?: string;
   listings: WheelbaseListingRow[];
@@ -506,6 +513,8 @@ export const adminApi = {
   // Wheelbase: each car's insurance, read from the Wheelbase account; staff link cars to listings here.
   wheelbaseOverview: () => api.get<WheelbaseOverview>('/admin/insurance/wheelbase'),
   wheelbaseSync: () => api.post<WheelbaseSyncOutcome>('/admin/insurance/wheelbase/sync'),
+  wheelbaseAct: (reservationId: string, action: 'approve' | 'decline' | 'cancel', reason?: string) =>
+    api.post<{ reservationId: string; status: string; state: string }>(`/admin/insurance/wheelbase/reservations/${reservationId}/${action}`, reason ? { reason } : {}),
   wheelbaseLink: (vehicleId: string, rentalId: number | null) => api.patch(`/admin/insurance/wheelbase/vehicles/${vehicleId}`, { rentalId }),
   wheelbaseReservations: (hubId?: string) =>
     api.get<WheelbaseReservationRow[]>(`/admin/insurance/wheelbase/reservations${hubId ? `?hubId=${encodeURIComponent(hubId)}` : ''}`),

@@ -31,7 +31,7 @@ export interface MyHubWheelbaseBooking {
   rentalId: number;
   vehicleId?: string;
   status: string;
-  state: 'active' | 'completed' | 'cancelled';
+  state: 'pending' | 'active' | 'completed' | 'cancelled';
   period: { start: string; end: string };
   amountCents?: number;
   currency: string;

@@ -78,7 +78,7 @@ router.get(
   }),
 );
 
-// The city's trips booked and paid through Wheelbase, as the zap reports them.
+// The city's Wheelbase bookings and requests, as read from the Wheelbase API.
 router.get(
   '/hub/wheelbase-bookings',
   asyncHandler(async (req, res) => {

@@ -1,5 +1,5 @@
 const listings = jest.fn();
-jest.mock('../infrastructure/wheelbase.client', () => ({ fetchDealerListings: (...a: unknown[]) => listings(...a), fetchBlockedRanges: async () => [] }));
+jest.mock('../infrastructure/wheelbase.client', () => ({ fetchDealerListings: (...a: unknown[]) => listings(...a) }));
 
 import { wheelbaseInsuranceService, insuranceStatusOf } from './wheelbase-insurance.service';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
@@ -173,11 +173,12 @@ describe('what guests and cities see', () => {
     expect(await vehicleService.getForViewer(undefined, 'pending')).toMatchObject({ bookable: false });
   });
 
-  it('a guest books through the Wheelbase widget once a dealer is set', async () => {
+  it('a guest books through the Wheelbase API once a dealer is set; not ready while the server has no key', async () => {
     await insuredCar('approved', 'approved');
     await insuredCar('unlinked');
-    expect(await vehicleService.getForViewer(undefined, 'approved')).toMatchObject({ wheelbaseBooking: { dealerId: '1', rentalId: 1 } });
-    expect(await vehicleService.getForViewer(undefined, 'unlinked')).toMatchObject({ wheelbaseBooking: { dealerId: '1', rentalId: null } });
+    expect(await vehicleService.getForViewer(undefined, 'approved')).toMatchObject({ wheelbaseBooking: { rentalId: 1, ready: false } });
+    expect(await vehicleService.getForViewer(undefined, 'unlinked')).toMatchObject({ wheelbaseBooking: { rentalId: null } });
+    expect(JSON.stringify(await vehicleService.getForViewer(undefined, 'approved'))).not.toContain('dealerId');
 
     insuranceCfg = { wheelbaseDealerId: '' };
     expect(await vehicleService.getForViewer(undefined, 'approved')).toMatchObject({ wheelbaseBooking: null });

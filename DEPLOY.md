@@ -84,8 +84,9 @@ Update later: `git pull && npm ci && npm run build && pm2 restart crosscubes-api
 | `EMAIL_*` / `SMTP_*`, `EMAIL_FROM` | CatoDrive's email account; `EMAIL_FROM` shows `CrossCubes <…@catodrive.com>` |
 | `SMS_*` | CatoDrive's Twilio for now |
 | `TRUST_PROXY_HOPS` | `1` with Cloudflare grey cloud, `2` once the orange cloud is on |
-| `WHEELBASE_DEALER_ID` | the Wheelbase account the cars are insured under (CatoDrive's for now). Optional: staff can set or change it in Admin → Car Insurance, which wins over this value. While it is set, every trip is booked and paid through the Wheelbase widget on the car page and the CrossCubes checkout refuses bookings. |
-| `WHEELBASE_WEBHOOK_SECRET` | 64 random hex characters (`openssl rand -hex 32`). The Zapier zap sends it in the `X-CrossCubes-Secret` header; without it every Wheelbase booking is refused. Set up the zap as in 1.3a. |
+| `WHEELBASE_DEALER_ID` | the Wheelbase account the cars are insured under (CatoDrive's for now). Optional: staff can set or change it in Admin → Car Insurance, which wins over this value. While it is set, every trip is booked through the Wheelbase Partner API on the car page (section 1.3a) and the old CrossCubes card checkout refuses bookings. |
+| `WHEELBASE_ACCESS_TOKEN` | The Wheelbase Partner API secret key (Wheelbase dashboard → New → API keys, secret key). Without it no car can be booked. |
+| `WHEELBASE_API_CLIENT_ID`, `WHEELBASE_API_SECRET` | Shown with the key. They let the server fetch a new token when the old one expires. Getting a new token cancels the old one, so use these keys on one server only. |
 | `HOST_WEB_URL`, `INSURANCE_WEB_URL` | leave out; CrossCubes has no host site or insurer portal |
 
 ### 1.3a Wheelbase: cars, dates and bookings
@@ -93,17 +94,16 @@ Update later: `git pull && npm ci && npm run build && pm2 restart crosscubes-api
 With the dealer ID set, the server reads Wheelbase on its own, every "Read Wheelbase every (minutes)" in Admin → Car Insurance (default 15):
 
 - **Cars.** Every listing in the account becomes a live CrossCubes car in the city whose area covers its location, under that city's fleet account (the hub's `operatorHostId`), with Wheelbase's photos, price and description, kept in step on every read. A listing outside every city, in a city without a fleet account, or missing a detail is listed under "listings not added yet" with the reason. A car deleted in CrossCubes is not added back. Switch: "Add Wheelbase cars automatically".
-- **Dates.** Each car's taken days are copied from Wheelbase, so date search only shows free cars. This needs the server on a US network; Wheelbase refuses requests from India.
+- **Dates.** Each car's taken days, including turnaround days, are copied from the Wheelbase API, so date search only shows free cars.
 
-Guests book and pay inside the Wheelbase widget, which sends nothing back to CrossCubes, so a Zapier zap forwards each reservation's guest and amount for the city statement.
+Guests book on CrossCubes's own car page through the Wheelbase Partner API (`api.wheelbasepro.com`):
 
-1. In Zapier, create a zap. Trigger: **Wheelbase → New or Updated Reservation**, and connect the Wheelbase account (dealer 4879882).
-2. Action: **Webhooks by Zapier → POST**. URL: `https://<api domain>/api/v1/integrations/wheelbase/reservations`. Payload type: `json`.
-3. Header: `X-CrossCubes-Secret` = the server's `WHEELBASE_WEBHOOK_SECRET`.
-4. Data fields, mapped from the trigger: `reservationId` (reservation id), `rentalId` (rental id), `status`, `from` (pickup date), `to` (return date), `amount` (rental price before tax and insurance), `currency`, `renterName`, `updatedAt`.
-5. Test the zap. The booking shows under Admin → Car Insurance → Wheelbase bookings.
+1. The car page gets the protection options and the live price (rent, tax, deposit) from Wheelbase.
+2. The guest signs in to CrossCubes and books. CrossCubes runs its booking rules (bookings switched on, current Terms, city live, car in service, notice, open requests, account allowed, age, risk check), then creates the guest's Wheelbase customer record and the booking.
+3. The guest is sent to the Wheelbase checkout link to pay, sign the agreement and confirm their licence. Wheelbase carries the insurance.
+4. Every read (Admin → Car Insurance → "Read Wheelbase every") copies all bookings and requests into CrossCubes. Staff get an alert for each new request and approve or decline it from Admin → Car Insurance → Wheelbase bookings. Approved trips hold the car's dates and count in the city statement; requests do not.
 
-The receiver is idempotent and ignores out-of-order updates, so Zapier retries are safe.
+Admin → Economics → Rules → "Guest bookings" must be on, or the booking button stays off.
 
 ### 1.4 Nginx and HTTPS
 `/etc/nginx/sites-available/crosscubes-api`:

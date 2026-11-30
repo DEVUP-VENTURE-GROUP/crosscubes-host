@@ -4,7 +4,8 @@ import mongoose from 'mongoose';
 export async function connectTestDb(): Promise<void> {
   const uri = process.env.MONGO_TEST_URI ?? process.env.MONGO_URI!;
   if (mongoose.connection.readyState === 0) {
-    await mongoose.connect(uri);
+    // Each Jest worker gets its own database, so suites running side by side never wipe each other's rows.
+    await mongoose.connect(uri, { dbName: `test_w${process.env.JEST_WORKER_ID ?? '1'}` });
   }
   // Unique indexes enforce idempotency; tests must not race their background build.
   await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).init()));

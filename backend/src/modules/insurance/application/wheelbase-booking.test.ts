@@ -1,0 +1,260 @@
+jest.mock('../../notifications/application/notification.service', () => ({ notificationService: { send: jest.fn(async () => undefined) } }));
+const api = {
+  listBookings: jest.fn(),
+  getBooking: jest.fn(),
+  availability: jest.fn(),
+  insuranceOptions: jest.fn(),
+  addons: jest.fn(),
+  quote: jest.fn(),
+  upsertCustomer: jest.fn(),
+  createBooking: jest.fn(),
+  checkoutLink: jest.fn(),
+  transition: jest.fn(),
+};
+let configured = true;
+jest.mock('../infrastructure/wheelbase-api.client', () => {
+  const actual = jest.requireActual('../infrastructure/wheelbase-api.client');
+  return { ...actual, wheelbaseApi: api, wheelbaseApiConfigured: () => configured };
+});
+const emitted: { name: string; payload: unknown }[] = [];
+jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id: string, payload: unknown) => emitted.push({ name, payload }) }));
+
+import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
+import { wheelbaseBookingService } from './wheelbase-booking.service';
+import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
+import { AvailabilityModel } from '../../availability/infrastructure/availability.model';
+import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
+import { HubModel } from '../../hubs/infrastructure/hub.model';
+import { UserModel } from '../../users/infrastructure/user.model';
+import { EVENTS } from '../../../core/events/event-names';
+import { connectTestDb, clearTestDb, disconnectTestDb } from '../../../testing/mongo';
+import { platformConfigService } from '../../platform-config/application/platform-config.service';
+import { hubService } from '../../hubs/application/hub.service';
+import { userService } from '../../users/application/user.service';
+import { eligibilityService } from '../../bookings/application/eligibility.service';
+import { riskService } from '../../risk/application/risk.service';
+import { documentComplianceService } from '../../documents/application/document-compliance.service';
+import { vehicleLifecycleService } from '../../vehicles/application/vehicle-lifecycle.service';
+
+let bookingCfg: Record<string, unknown> = {};
+let risk: 'allow' | 'deny' = 'allow';
+
+const NOW = new Date('2026-12-01T15:00:00Z');
+const TERMS = '2026-09-01';
+const money = (value: number) => ({ value, currency: 'USD', display: `$${(value / 100).toFixed(2)}` });
+const booking = (over: Partial<WbBooking> & Record<string, unknown> = {}): WbBooking =>
+  ({
+    id: 17000001,
+    status: 'negotiating',
+    listing: { id: 504956, name: '2024 Buick Envista' },
+    renter: { id: 9, first_name: 'Ana', last_name: 'Perez' },
+    start_date: '2026-12-10',
+    end_date: '2026-12-12',
+    totals: { subtotal: money(20000), tax_total: money(2000), discount: money(0), security_deposit: money(25000), total: money(22000) },
+    payment: { total: money(22000), total_paid: money(0), balance: money(22000) },
+    created_at: '2026-12-01T14:00:00Z',
+    updated_at: '2026-12-01T14:00:00Z',
+    ...over,
+  }) as WbBooking;
+
+let guestId: string;
+
+beforeAll(connectTestDb);
+afterAll(async () => {
+  await clearTestDb();
+  await disconnectTestDb();
+});
+beforeEach(async () => {
+  await clearTestDb();
+  configured = true;
+  emitted.length = 0;
+  Object.values(api).forEach((f) => f.mockReset());
+  jest.restoreAllMocks();
+  bookingCfg = {};
+  risk = 'allow';
+  const real = await platformConfigService.get();
+  jest.spyOn(platformConfigService, 'get').mockImplementation(async () => ({
+    ...real,
+    booking: { ...real.booking, guestBookingsEnabled: true, minLeadMinutes: 60, maxOpenPendingPerGuest: 3, ...bookingCfg },
+    legal: { ...real.legal, termsVersion: TERMS },
+  }));
+  jest.spyOn(hubService, 'isLive').mockResolvedValue(true);
+  jest.spyOn(userService, 'profileStatus').mockResolvedValue({ complete: true } as never);
+  jest.spyOn(eligibilityService, 'evaluate').mockResolvedValue({ canRequest: true, eligible: true } as never);
+  jest.spyOn(riskService, 'evaluate').mockImplementation(async () => ({ action: risk, score: risk === 'deny' ? 99 : 0 }) as never);
+  jest.spyOn(documentComplianceService, 'hasExpiredMandatoryDoc').mockResolvedValue(false);
+  jest.spyOn(vehicleLifecycleService, 'isOperableForBooking').mockResolvedValue(true);
+  await HubModel.collection.insertOne({ _id: 'hou', code: 'HOU', name: 'Houston', status: 'live', operatorUserId: 'op-hou', economics: {} } as never);
+  await VehicleModel.collection.insertOne({
+    _id: 'car-1' as never, hubId: 'hou', location: { type: 'Point', coordinates: [-95.36, 29.76], city: 'Houston', state: 'TX' }, year: 2024, make: 'Buick', model: 'Envista',
+    status: 'listed', verificationStatus: 'verified', deletedAt: null, photos: [{ url: 'https://img.example/1.jpg', isCover: true }],
+    wheelbase: { rentalId: 504956, name: 'Envista', linkedBy: 'import', insuranceState: 'approved', found: true },
+  });
+  const u = await UserModel.create({ email: 'ana@example.com', firstName: 'Ana', lastName: 'Perez', phone: '+15555550100', emailVerified: true, roles: ['guest'], status: 'active' });
+  guestId = String(u._id);
+  api.upsertCustomer.mockResolvedValue({ id: 777, managed_by: 'dealer', email: 'ana@example.com' });
+  api.createBooking.mockResolvedValue(booking());
+  api.checkoutLink.mockResolvedValue({ type: 'booking', url: 'https://checkout.wheelbasepro.com/link/abc', expires_at: '2026-12-04T00:00:00Z' });
+});
+
+// Booking checks pickup against the real clock, so these dates always lie ahead.
+const ahead = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const S = ahead(20);
+const E = ahead(22);
+const trip = { vehicleId: 'car-1', start: S, end: E, acceptedTermsVersion: TERMS };
+
+describe('reading bookings from the Wheelbase API', () => {
+  it('records requests without holding dates, holds approved trips, and drops withdrawn ones', async () => {
+    api.listBookings.mockResolvedValue([
+      booking({ id: 1, status: 'negotiating' }),
+      booking({ id: 2, status: 'imminent', start_date: '2026-12-20', end_date: '2026-12-21' }),
+      booking({ id: 3, status: 'renter_withdrew' }),
+    ]);
+    expect(await wheelbaseBookingService.syncBookings(NOW)).toEqual({ bookings: 3, changed: 3 });
+
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'pending', vehicleId: 'car-1', renterName: 'Ana Perez', source: 'api', money: { subtotalCents: 20000, totalCents: 22000, balanceCents: 22000 } });
+    expect(await WheelbaseReservationModel.findById('2').lean()).toMatchObject({ state: 'active', amountCents: 20000 });
+    expect(await WheelbaseReservationModel.findById('3').lean()).toMatchObject({ state: 'cancelled' });
+    expect((await AvailabilityModel.find({ vehicleId: 'car-1' }).lean()).map((d) => d.dayKey).sort()).toEqual(['2026-12-20', '2026-12-21']);
+  });
+
+  it('alerts staff once for a fresh request, never for old ones met on the first read', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1 }), booking({ id: 2, created_at: '2026-10-01T00:00:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    await wheelbaseBookingService.syncBookings(NOW);
+    const alerts = emitted.filter((e) => e.name === EVENTS.WHEELBASE_REQUEST_RECEIVED);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].payload).toMatchObject({ reservationId: '1', from: '2026-12-10', to: '2026-12-12', renterName: 'Ana Perez' });
+  });
+
+  it('frees the dates when an approved trip is later cancelled', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 2, status: 'imminent' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await AvailabilityModel.countDocuments({ vehicleId: 'car-1' })).toBe(3);
+    api.listBookings.mockResolvedValue([booking({ id: 2, status: 'cancelled_renter', updated_at: '2026-12-01T15:00:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await AvailabilityModel.countDocuments({ vehicleId: 'car-1' })).toBe(0);
+  });
+
+  it('does nothing while the API is not set up', async () => {
+    configured = false;
+    expect(await wheelbaseBookingService.syncBookings(NOW)).toBeNull();
+    expect(api.listBookings).not.toHaveBeenCalled();
+  });
+});
+
+describe('booking on CrossCubes', () => {
+  it('places the request under the guest’s own Wheelbase customer and returns the Wheelbase checkout', async () => {
+    const r = await wheelbaseBookingService.book(guestId, { ...trip, insuranceOptionId: 'bun_1' }, { ip: '203.0.113.9' });
+    expect(r).toEqual({ reservationId: '17000001', checkoutUrl: 'https://checkout.wheelbasepro.com/link/abc' });
+    expect(api.upsertCustomer).toHaveBeenCalledWith({ first_name: 'Ana', last_name: 'Perez', email: 'ana@example.com', phone: '+15555550100' });
+    expect(api.createBooking).toHaveBeenCalledWith(
+      { listing_id: 504956, start_date: S, end_date: E, customer_id: 777, insurance_option_id: 'bun_1' },
+      expect.stringMatching(/^[0-9a-f]{64}$/),
+    );
+    expect(api.checkoutLink).toHaveBeenCalledWith(17000001, 'booking');
+    expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ userId: guestId, customerId: 777, state: 'pending', vehicleId: 'car-1', acceptedTerms: { version: TERMS, ip: '203.0.113.9' } });
+
+    const mine = await wheelbaseBookingService.mine(guestId);
+    expect(mine).toEqual([expect.objectContaining({ id: '17000001', car: '2024 Buick Envista', photoUrl: 'https://img.example/1.jpg', start: S, end: E, canPay: true })]);
+  });
+
+  it('asking twice for the same trip gives the same booking, not a second one', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    const again = await wheelbaseBookingService.book(guestId, trip);
+    expect(again.reservationId).toBe('17000001');
+    expect(api.createBooking).toHaveBeenCalledTimes(1);
+  });
+
+  it('asking again after a declined request makes a new booking with a new key', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    await WheelbaseReservationModel.updateOne({ _id: '17000001' }, { $set: { state: 'cancelled', status: 'owner_declined' } });
+    api.createBooking.mockResolvedValue(booking({ id: 17000002 }));
+    expect((await wheelbaseBookingService.book(guestId, trip)).reservationId).toBe('17000002');
+    const [first, second] = api.createBooking.mock.calls.map((c) => c[1]);
+    expect(first).not.toBe(second);
+  });
+
+  it('keeps the guest’s link to the booking when the account read later refreshes it', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    api.listBookings.mockResolvedValue([booking({ status: 'imminent', updated_at: '2026-12-02T10:00:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ userId: guestId, customerId: 777, state: 'active' });
+  });
+
+  it('keeps every CrossCubes booking rule: the switch, current Terms, notice, open requests and the risk check', async () => {
+    bookingCfg = { guestBookingsEnabled: false, guestBookingsPausedMessage: 'Back soon' };
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('Back soon');
+    bookingCfg = {};
+    await expect(wheelbaseBookingService.book(guestId, { ...trip, acceptedTermsVersion: 'old' })).rejects.toThrow('Terms');
+    bookingCfg = { minLeadMinutes: 60 * 24 * 30 };
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('before pickup');
+    bookingCfg = { maxOpenPendingPerGuest: 1 };
+    await WheelbaseReservationModel.create({ _id: '1', rentalId: 1, status: 'negotiating', state: 'pending', period: { start: new Date(), end: new Date() }, userId: guestId });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('too many booking requests');
+    bookingCfg = {};
+    risk = 'deny';
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('could not complete');
+    expect(api.createBooking).not.toHaveBeenCalled();
+  });
+
+  it('refuses a fleet account booking its own car, and a city that is not live', async () => {
+    jest.spyOn(hubService, 'isLive').mockResolvedValueOnce(false);
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('not taking bookings in this area');
+    jest.spyOn(eligibilityService, 'evaluate').mockResolvedValueOnce({ canRequest: false } as never);
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('cannot book');
+    expect(api.createBooking).not.toHaveBeenCalled();
+  });
+
+  it('asks for a confirmed email and a full name first', async () => {
+    await UserModel.updateOne({ _id: guestId }, { $set: { emailVerified: false } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('Confirm your email');
+    await UserModel.updateOne({ _id: guestId }, { $set: { emailVerified: true }, $unset: { lastName: 1 } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('first and last name');
+    expect(api.createBooking).not.toHaveBeenCalled();
+  });
+
+  it('refuses a car that is not insured, and past or backwards dates', async () => {
+    await expect(wheelbaseBookingService.book(guestId, { ...trip, start: '2026-01-01', end: '2026-01-03' })).rejects.toThrow('past');
+    await expect(wheelbaseBookingService.book(guestId, { ...trip, end: ahead(19) })).rejects.toThrow('Return must be after pickup');
+    await VehicleModel.updateOne({ _id: 'car-1' }, { $set: { 'wheelbase.insuranceState': 'pending' } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('isn’t available');
+  });
+
+  it('passes on Wheelbase’s own reason when it refuses the dates', async () => {
+    api.createBooking.mockRejectedValue(new WheelbaseApiError(400, 'Dates are not available'));
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toThrow('Dates are not available');
+    expect(await WheelbaseReservationModel.countDocuments()).toBe(0);
+  });
+
+  it('still records the booking when Wheelbase will not open a checkout link', async () => {
+    api.checkoutLink.mockRejectedValue(new WheelbaseApiError(400, 'marketplace customer'));
+    expect(await wheelbaseBookingService.book(guestId, trip)).toEqual({ reservationId: '17000001', checkoutUrl: null });
+  });
+
+  it('only the guest who booked can get a payment link', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    await expect(wheelbaseBookingService.payLink('someone-else', '17000001')).rejects.toThrow('not found');
+    expect(await wheelbaseBookingService.payLink(guestId, '17000001')).toEqual({ checkoutUrl: 'https://checkout.wheelbasepro.com/link/abc' });
+  });
+});
+
+describe('staff answering a request', () => {
+  it('approves a waiting request in Wheelbase and refreshes it here', async () => {
+    api.listBookings.mockResolvedValue([booking()]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.transition.mockResolvedValue(booking({ status: 'approved' }));
+    api.getBooking.mockResolvedValue(booking({ status: 'approved', updated_at: '2026-12-01T16:00:00Z' }));
+
+    expect(await wheelbaseBookingService.act('17000001', 'approve')).toEqual({ reservationId: '17000001', status: 'approved', state: 'active' });
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'approve', { notify: true });
+    expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ state: 'active' });
+  });
+
+  it('will not approve a trip that is already approved', async () => {
+    api.listBookings.mockResolvedValue([booking({ status: 'imminent' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    await expect(wheelbaseBookingService.act('17000001', 'approve')).rejects.toThrow('Only a request waiting');
+    expect(api.transition).not.toHaveBeenCalled();
+  });
+});

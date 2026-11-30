@@ -1,0 +1,232 @@
+import { config } from '../../../config';
+import { ExternalServiceError } from '../../../core/errors/app-error';
+import { logger } from '../../../infrastructure/logging/logger';
+
+export interface Money {
+  value: number;
+  currency: string;
+  display: string;
+}
+
+export interface WbLineItem {
+  type: string;
+  name: string;
+  quantity: number;
+  amount: Money;
+  tax_amount: Money;
+  required: boolean;
+  meta?: Record<string, unknown>;
+}
+
+export interface WbTotals {
+  subtotal: Money;
+  tax_total: Money;
+  discount: Money;
+  security_deposit: Money;
+  total: Money;
+}
+
+export interface WbPayment {
+  total: Money;
+  total_paid: Money;
+  balance: Money;
+  reserve?: { amount: Money; due_date: string | null; paid: boolean } | null;
+  final_balance?: { amount: Money; due_date: string | null; paid: boolean } | null;
+}
+
+export interface WbQuote {
+  dates: { start_date: string; end_date: string; duration_nights: number };
+  currency: string;
+  line_items: WbLineItem[];
+  taxes: { name: string; amount: Money; rate: number | null }[];
+  totals: WbTotals;
+  payment?: WbPayment;
+  discount?: { code: string; amount: Money; message: string };
+  trip_details?: {
+    mileage_included?: number | null;
+    minimum_days?: number | null;
+    instant_book?: boolean;
+    check_in_time?: { value: string; display: string } | null;
+    check_out_time?: { value: string; display: string } | null;
+  };
+}
+
+export interface WbBooking {
+  id: number;
+  status: string;
+  listing: { id: number; name: string } | null;
+  renter: { id: number; first_name: string; last_name: string } | null;
+  start_date?: string;
+  end_date?: string;
+  dates?: { start_date: string; end_date: string };
+  totals?: WbTotals;
+  payment?: WbPayment;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WbInsuranceOption {
+  id: string;
+  name: string;
+  tier: number;
+  is_default: boolean;
+  description: string;
+  disclaimer: string;
+  price_per_day: Money;
+  deductible: Money;
+  features: { category: string; items: { name: string; type: string }[] }[];
+}
+
+export interface WbAddon {
+  id: number;
+  name: string;
+  description: string;
+  pricing_type: 'fixed' | 'percent_of_rental';
+  price: Money;
+  percent: number;
+  daily: boolean;
+  max_quantity: number;
+}
+
+export interface WbCustomer {
+  id: number;
+  managed_by: 'dealer' | 'marketplace';
+  email: string;
+}
+
+export class WheelbaseApiError extends ExternalServiceError {
+  constructor(
+    public readonly status: number,
+    public readonly upstreamMessage: string,
+  ) {
+    super(`Wheelbase API ${status}: ${upstreamMessage}`);
+  }
+}
+
+const TIMEOUT_MS = 15_000;
+const MAX_RETRIES = 2;
+
+let token = '';
+let minting: Promise<string> | null = null;
+
+const canMint = () => !!(config.wheelbase.clientId && config.wheelbase.clientSecret);
+
+export const wheelbaseApiConfigured = (): boolean => !!config.wheelbase.accessToken || canMint();
+
+// Each mint rotates the credential's token, so only one runs at a time and the result is reused.
+function mint(): Promise<string> {
+  minting ??= (async () => {
+    try {
+      const res = await fetch(`${config.wheelbase.apiUrl}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: config.wheelbase.clientId, client_secret: config.wheelbase.clientSecret }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      const body = (await res.json().catch(() => null)) as { access_token?: string } | null;
+      if (!res.ok || !body?.access_token) throw new WheelbaseApiError(res.status, 'Could not get a Wheelbase API token');
+      token = body.access_token;
+      logger.info('wheelbase api token renewed');
+      return token;
+    } finally {
+      minting = null;
+    }
+  })();
+  return minting;
+}
+
+async function currentToken(): Promise<string> {
+  if (token) return token;
+  if (config.wheelbase.accessToken) return (token = config.wheelbase.accessToken);
+  if (canMint()) return mint();
+  throw new ExternalServiceError('Wheelbase API is not set up');
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface CallOptions {
+  body?: unknown;
+  query?: Record<string, string | number | undefined>;
+  idempotencyKey?: string;
+}
+
+async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, opts: CallOptions = {}): Promise<T> {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined && v !== '') q.set(k, String(v));
+  const url = `${config.wheelbase.apiUrl}${path}${q.size ? `?${q}` : ''}`;
+  // Only reads and keyed writes are safe to send twice.
+  const retryable = method === 'GET' || !!opts.idempotencyKey;
+  let renewed = false;
+
+  for (let attempt = 0; ; attempt++) {
+    const bearer = await currentToken();
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          Accept: 'application/json',
+          ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
+        },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (retryable && attempt < MAX_RETRIES) {
+        await sleep(400 * 2 ** attempt + Math.random() * 200);
+        continue;
+      }
+      throw new ExternalServiceError(`Wheelbase API unreachable: ${(err as Error).message}`);
+    }
+
+    if (res.status === 401 && !renewed && canMint()) {
+      renewed = true;
+      token = '';
+      await mint();
+      continue;
+    }
+    if ((res.status === 429 || res.status >= 500) && retryable && attempt < MAX_RETRIES) {
+      const wait = Number(res.headers.get('retry-after'));
+      await sleep(Number.isFinite(wait) && wait > 0 ? Math.min(wait, 10) * 1000 : 500 * 2 ** attempt + Math.random() * 250);
+      continue;
+    }
+    const body = (await res.json().catch(() => null)) as unknown;
+    if (!res.ok) {
+      const msg = (body as { error?: { message?: string } } | null)?.error?.message ?? res.statusText;
+      throw new WheelbaseApiError(res.status, String(msg).slice(0, 300));
+    }
+    return body as T;
+  }
+}
+
+const PAGE_SIZE = 150;
+
+export const wheelbaseApi = {
+  /** Bookings on the dealer's cars, newest first; stops after `maxPages` so a huge account cannot run away. */
+  async listBookings(maxPages = 20): Promise<WbBooking[]> {
+    const out: WbBooking[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await call<{ data: WbBooking[] }>('GET', '/v1/bookings', { query: { page, page_size: PAGE_SIZE } });
+      out.push(...r.data);
+      if (r.data.length < PAGE_SIZE) break;
+    }
+    return out;
+  },
+  getBooking: (id: number) => call<WbBooking>('GET', `/v1/bookings/${id}`),
+  availability: (listingId: number, from: string, to: string) =>
+    call<{ unavailable: { start_date: string; end_date: string }[] }>('GET', `/v1/listings/${listingId}/availability`, { query: { from, to } }),
+  insuranceOptions: async (listingId: number) => (await call<{ data: WbInsuranceOption[] }>('GET', `/v1/listings/${listingId}/insurance-options`)).data,
+  addons: async (listingId: number) => (await call<{ data: WbAddon[] }>('GET', `/v1/listings/${listingId}/addons`)).data,
+  quote: (body: { listing_id: number; start_date: string; end_date: string; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string }) =>
+    call<WbQuote>('POST', '/v1/quotes', { body }),
+  upsertCustomer: (body: { first_name: string; last_name: string; email: string; phone?: string; birthdate?: string }) => call<WbCustomer>('POST', '/v1/customers', { body }),
+  createBooking: (
+    body: { listing_id: number; start_date: string; end_date: string; customer_id: number; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string },
+    idempotencyKey: string,
+  ) => call<WbBooking>('POST', '/v1/bookings', { body, idempotencyKey }),
+  checkoutLink: (bookingId: number, type: 'booking' | 'payment') => call<{ type: string; url: string; expires_at: string }>('POST', `/v1/bookings/${bookingId}/links`, { body: { type } }),
+  transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>
+    call<WbBooking>('POST', `/v1/bookings/${bookingId}/${action}`, { body }),
+};

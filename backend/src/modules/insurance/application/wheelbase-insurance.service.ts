@@ -7,7 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../../../core/err
 import { emit } from '../../../shared/events/event-bus';
 import { EVENTS } from '../../../core/events/event-names';
 import { logger } from '../../../infrastructure/logging/logger';
-import { fetchBlockedRanges, fetchDealerListings, type WheelbaseListing } from '../infrastructure/wheelbase.client';
+import { fetchDealerListings, type WheelbaseListing } from '../infrastructure/wheelbase.client';
 import { WheelbaseSyncStateModel, type WheelbaseSyncStateDoc } from '../infrastructure/wheelbase-sync-state.model';
 import { HubModel, type HubDoc } from '../../hubs/infrastructure/hub.model';
 import { BookingModel } from '../../bookings/infrastructure/booking.model';
@@ -16,12 +16,14 @@ import { wheelbaseReservationService } from './wheelbase-reservation.service';
 import { importListing, importedContent } from './wheelbase-listing-import';
 import { WheelbaseImportModel } from '../infrastructure/wheelbase-import.model';
 import { availabilityService, dayKeys } from '../../availability/application/availability.service';
+import { wheelbaseApi, wheelbaseApiConfigured } from '../infrastructure/wheelbase-api.client';
+import { wheelbaseBookingService } from './wheelbase-booking.service';
 
 const HOUR = 3_600_000;
 const CLAIM_MS = 10 * 60_000;
 const MAX_SKIPPED = 50;
 const CALENDAR_CONCURRENCY = 4;
-/** Availability rows owned by the Wheelbase calendar copy, kept apart from single reservations sent by Zapier. */
+/** Availability rows owned by the Wheelbase calendar copy, kept apart from the rows each booking holds. */
 export const CALENDAR_REF = 'wheelbase:calendar';
 /** Our own state for a listing gone from the account past the grace window; Wheelbase never sends it. */
 export const MISSING_STATE = 'missing';
@@ -81,6 +83,8 @@ export interface WheelbaseSyncResult {
   /** Cars whose booked dates were copied from Wheelbase, and those Wheelbase would not answer for. */
   calendars: number;
   calendarErrors: number;
+  /** Bookings read from the Wheelbase Partner API, when it is set up; null when it could not be read. */
+  bookings?: number | null;
 }
 
 export type WheelbaseSyncOutcome = WheelbaseSyncResult | { skipped: 'no_dealer' } | { error: 'unreachable' };
@@ -163,7 +167,15 @@ export const wheelbaseInsuranceService = {
       }
     }
     if (cfg.importListings) await this.importNew(listings, now, out);
-    await this.syncCalendars(now, cfg.calendarDays, out);
+    if (wheelbaseApiConfigured()) {
+      await this.syncCalendars(now, cfg.calendarDays, out);
+      try {
+        out.bookings = (await wheelbaseBookingService.syncBookings(now))?.bookings ?? null;
+      } catch (err) {
+        out.bookings = null;
+        logger.warn({ err: (err as Error).message }, 'wheelbase bookings read failed');
+      }
+    }
     await saveState({ lastRunAt: now, lastOkAt: now, lastResult: out }, ['lastError', 'staleAlertedAt']);
     logger.info({ ...out, skipped: out.skipped.length }, 'wheelbase sync');
     return out;
@@ -216,7 +228,8 @@ export const wheelbaseInsuranceService = {
       while (next < cars.length) {
         const car = cars[next++];
         try {
-          const ranges = await fetchBlockedRanges(car.wheelbase.rentalId, from, to);
+          // The Partner API reads the booking source of truth, turnaround days included.
+          const ranges = (await wheelbaseApi.availability(car.wheelbase.rentalId, from, to)).unavailable.map((u) => ({ from: u.start_date.slice(0, 10), to: u.end_date.slice(0, 10) }));
           const keys = new Set<string>();
           for (const r of ranges) for (const k of dayKeys(new Date(`${r.from}T00:00:00Z`), new Date(`${r.to}T00:00:00Z`))) if (k >= from) keys.add(k);
           await availabilityService.syncExternalDays(car._id, [...keys], CALENDAR_REF);
@@ -275,6 +288,7 @@ export const wheelbaseInsuranceService = {
         missingGraceHours: cfg.missingGraceHours,
         staleAlertHours: cfg.staleAlertHours,
       },
+      apiConfigured: wheelbaseApiConfigured(),
       sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, lastResult: sync.lastResult } : null,
       error,
       listings: listings.map((l) => ({ id: l.id, name: l.name, year: l.year, make: l.make, model: l.model, insuranceState: l.insuranceState, planLabel: l.planLabel, minRenterAge: l.minRenterAge })),

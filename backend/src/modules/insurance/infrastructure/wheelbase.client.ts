@@ -40,7 +40,7 @@ function photoUrlsOf(images: unknown): string[] {
     .filter((u): u is string => !!u);
 }
 
-// The same public listing search the Wheelbase widget uses for a dealer's store.
+// Wheelbase's public listing search for a dealer's store; the Partner API has no listing of a dealer's own cars without the reports scope.
 const SEARCH = 'https://search.outdoorsy.com/rentals';
 
 export async function fetchDealerListings(dealerId: string): Promise<WheelbaseListing[]> {
@@ -104,30 +104,4 @@ export async function fetchDealerListings(dealerId: string): Promise<WheelbaseLi
       })(),
     };
   });
-}
-
-const AVAILABILITY = 'https://api.outdoorsy.com/v0/availability';
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/** The date ranges Wheelbase shows as taken for one listing (booked or blocked), as local calendar dates, inclusive. */
-export async function fetchBlockedRanges(rentalId: number, from: string, to: string): Promise<{ from: string; to: string }[]> {
-  const q = new URLSearchParams({ rental_id: String(rentalId), from, to });
-  let res: Response;
-  try {
-    res = await fetch(`${AVAILABILITY}?${q}`, {
-      headers: { Accept: 'application/json', 'User-Agent': 'CrossCubes/1.0 (+https://www.crosscubes.com)' },
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (err) {
-    throw new ExternalServiceError(`Wheelbase unreachable: ${(err as Error).message}`);
-  }
-  if (!res.ok) throw new ExternalServiceError(`Wheelbase availability ${res.status}`);
-  const body = (await res.json().catch(() => null)) as unknown;
-  // The API answers with a bare list; older widget builds read it wrapped in `response`.
-  const rows = Array.isArray(body) ? body : Array.isArray((body as { response?: unknown } | null)?.response) ? (body as { response: unknown[] }).response : null;
-  if (!rows) throw new ExternalServiceError('Wheelbase availability: unexpected response');
-  return rows
-    .map((r) => r as { from?: unknown; to?: unknown })
-    .map((r) => ({ from: String(r.from ?? '').slice(0, 10), to: String(r.to ?? '').slice(0, 10) }))
-    .filter((r) => DAY.test(r.from) && DAY.test(r.to) && r.from <= r.to);
 }

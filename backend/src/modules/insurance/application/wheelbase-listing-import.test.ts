@@ -1,8 +1,14 @@
 const listings = jest.fn();
 const blocked = jest.fn();
-jest.mock('../infrastructure/wheelbase.client', () => ({
-  fetchDealerListings: (...a: unknown[]) => listings(...a),
-  fetchBlockedRanges: (...a: unknown[]) => blocked(...a),
+jest.mock('../infrastructure/wheelbase.client', () => ({ fetchDealerListings: (...a: unknown[]) => listings(...a) }));
+jest.mock('../infrastructure/wheelbase-api.client', () => ({
+  wheelbaseApiConfigured: () => true,
+  wheelbaseApi: {
+    listBookings: async () => [],
+    availability: async (id: number, from: string, to: string) => ({
+      unavailable: ((await blocked(id, from, to)) as { from: string; to: string }[]).map((r) => ({ start_date: r.from, end_date: r.to })),
+    }),
+  },
 }));
 
 import { wheelbaseInsuranceService, CALENDAR_REF, type WheelbaseSyncResult } from './wheelbase-insurance.service';

@@ -22,15 +22,17 @@ export const INSURANCE_HELP: Record<InsuranceStatus, string> = {
   missing: 'Its listing is no longer in the Wheelbase account.',
 };
 
-export type ReservationState = 'active' | 'completed' | 'cancelled';
+export type ReservationState = 'pending' | 'active' | 'completed' | 'cancelled';
 
 export const RESERVATION_LABEL: Record<ReservationState, string> = {
+  pending: 'Requested',
   active: 'Booked',
   completed: 'Completed',
   cancelled: 'Cancelled',
 };
 
-export const RESERVATION_TONE: Record<ReservationState, 'success' | 'muted' | 'warning'> = {
+export const RESERVATION_TONE: Record<ReservationState, 'success' | 'muted' | 'warning' | 'default'> = {
+  pending: 'default',
   active: 'success',
   completed: 'muted',
   cancelled: 'warning',

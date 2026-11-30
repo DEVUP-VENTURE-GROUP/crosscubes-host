@@ -1,3 +1,4 @@
+import { wheelbaseApiConfigured } from '../../insurance/infrastructure/wheelbase-api.client';
 import { VehicleModel, type VehicleDoc, type DeliveryLocation } from '../infrastructure/vehicle.model';
 import { uuid } from '../../../shared/utils/uuid';
 import { hostService } from '../../hosts/application/host.service';
@@ -211,8 +212,8 @@ export class VehicleService implements IVehicleContract {
     // The car page reads this so a guest on a direct link is told up front, not at checkout.
     const bookable = v.status === 'listed' && v.verificationStatus === 'verified' && isInsuredForBooking(v.wheelbase, insurance.requireApproved);
     const dealerId = insurance.wheelbaseDealerId.trim();
-    // With a dealer set, the car page books through the Wheelbase widget; the dealer and listing ids are public on Wheelbase.
-    const wheelbaseBooking = dealerId ? { dealerId, rentalId: v.wheelbase?.rentalId ?? null } : null;
+    // With a dealer set, every trip is booked through the Wheelbase Partner API; ready is false while the server has no key.
+    const wheelbaseBooking = dealerId ? { rentalId: v.wheelbase?.rentalId ?? null, ready: wheelbaseApiConfigured() } : null;
     return { ...toPublicVehicle(v), bookable, wheelbaseBooking } as VehicleDoc;
   }
 

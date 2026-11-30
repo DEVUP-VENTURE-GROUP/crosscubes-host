@@ -19,6 +19,8 @@ export const EVENTS = {
   INSURANCE_STATUS_CHANGED: 'insurance.status_changed',
   // Wheelbase has not been read for longer than staff allow; insurance shown is the last known.
   INSURANCE_SYNC_STALE: 'insurance.sync_stale',
+  // A guest asked for a Wheelbase car; staff must approve it in time or it expires.
+  WHEELBASE_REQUEST_RECEIVED: 'wheelbase.request_received',
 
   USER_LOGGED_IN: 'user.logged_in',
 

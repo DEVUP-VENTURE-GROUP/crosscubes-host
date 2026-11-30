@@ -706,6 +706,12 @@ export function registerEventSubscribers(): void {
     await notifyStaff('insurance.sync_stale', 'Wheelbase can’t be read', `CrossCubes hasn’t been able to read Wheelbase ${since} (alert set at ${p.hours} hours). Bookings use each car’s last known insurance. Check the account number in Admin → Car Insurance.`, {}, 'high');
   });
 
+  // Wheelbase lets a request expire if nobody answers, so staff hear about each one straight away.
+  eventBus.subscribe(EVENTS.WHEELBASE_REQUEST_RECEIVED, async (e) => {
+    const p = e.payload as { reservationId: string; car: string; from: string; to: string; renterName?: string };
+    await notifyStaff('wheelbase.request_received', `New booking request: ${p.car}`, `${p.renterName ? `${p.renterName} asked` : 'A guest asked'} for ${p.from} to ${p.to}. Approve or decline it in Admin → Car Insurance → Bookings before it expires.`, { reservationId: p.reservationId }, 'high');
+  });
+
   // A new Wheelbase dealer ID is read straight away, not at the next scheduled check.
   eventBus.subscribe(EVENTS.PLATFORM_CONFIG_UPDATED, async (e) => {
     const p = e.payload as { keys?: string[] };

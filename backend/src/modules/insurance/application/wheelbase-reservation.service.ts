@@ -1,74 +1,60 @@
-import { timingSafeEqual, createHash } from 'node:crypto';
-import { z } from 'zod';
-import { config } from '../../../config';
-import { UnauthorizedError } from '../../../core/errors/app-error';
 import { logger } from '../../../infrastructure/logging/logger';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
 import { HubModel } from '../../hubs/infrastructure/hub.model';
 import { availabilityService } from '../../availability/application/availability.service';
 import { notificationService } from '../../notifications/application/notification.service';
+import { emit } from '../../../shared/events/event-bus';
+import { EVENTS } from '../../../core/events/event-names';
 import {
   WheelbaseReservationModel,
+  type WheelbaseMoney,
   type WheelbaseReservationDoc,
   type WheelbaseReservationState,
 } from '../infrastructure/wheelbase-reservation.model';
 
-const id = z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().regex(/^\d{1,20}$/));
-// A bare date is read as midday UTC, which is the same calendar day in every US time zone.
-const asDate = (v: string | number) => {
-  if (typeof v === 'number') return new Date(v);
-  const t = v.trim();
-  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? `${t}T12:00:00Z` : t);
-};
-const date = z.union([z.string(), z.number()]).transform(asDate).refine((d) => !Number.isNaN(d.getTime()), 'Not a date');
-const blankToUndefined = (v: unknown) => (v === '' || v === null ? undefined : v);
-
-// The body the Zapier zap sends: field names CrossCubes chose, mapped once from the Wheelbase trigger.
-export const wheelbaseReservationSchema = z
-  .object({
-    reservationId: id,
-    rentalId: id,
-    status: z.string().trim().min(1).max(40),
-    from: date,
-    to: date,
-    amount: z.preprocess(blankToUndefined, z.union([z.number(), z.string().trim().regex(/^\$?[\d,]+(\.\d{1,2})?$/)]).optional()),
-    currency: z.preprocess(blankToUndefined, z.string().trim().regex(/^[A-Za-z]{3}$/).optional()),
-    renterName: z.preprocess(blankToUndefined, z.string().trim().max(120).optional()),
-    updatedAt: z.preprocess(blankToUndefined, date.optional()),
-  })
-  .refine((b) => b.to.getTime() > b.from.getTime(), { message: 'Return must be after pickup', path: ['to'] });
-
-export type WheelbaseReservationInput = z.infer<typeof wheelbaseReservationSchema>;
+/** One Wheelbase booking as the reservations store keeps it; dates are calendar days held at midday UTC. */
+export interface WheelbaseReservationInput {
+  reservationId: string;
+  rentalId: string;
+  status: string;
+  from: Date;
+  to: Date;
+  currency?: string;
+  renterName?: string;
+  updatedAt?: Date;
+}
 
 /** Wheelbase status words grouped by what they mean for the car's calendar and the money. */
 export function reservationState(status: string): WheelbaseReservationState {
   const s = status.toLowerCase();
-  if (/cancel|declin|expir|reject|void/.test(s)) return 'cancelled';
+  if (/cancel|declin|expir|reject|void|withdr/.test(s)) return 'cancelled';
   if (/return|complet|finish|closed/.test(s)) return 'completed';
+  if (/negotiat|request|pending|draft|quote|inquir/.test(s)) return 'pending';
   return 'active';
 }
 
-const toCents = (amount: WheelbaseReservationInput['amount']): number | undefined => {
-  if (amount === undefined) return undefined;
-  const n = typeof amount === 'number' ? amount : Number(amount.replace(/[$,]/g, ''));
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
-};
+/** What is known about a booking beyond its dates and status. */
+export interface ReservationExtra {
+  money?: WheelbaseMoney;
+  sourceCreatedAt?: Date;
+  customerId?: number;
+  listingName?: string;
+  userId?: string;
+  terms?: { version: string; acceptedAt: Date; ip?: string };
+}
 
-const digest = (s: string) => createHash('sha256').update(s).digest();
+// Older rows met on the first read of the account are recorded quietly; only fresh ones alert anyone.
+const FRESH_MS = 48 * 3_600_000;
 
 export const wheelbaseReservationService = {
-  /** Constant-time check of the shared secret the zap sends; refuses everything while no secret is configured. */
-  assertCaller(provided: string | undefined): void {
-    const secret = config.wheelbase.webhookSecret;
-    if (!secret || !provided || !timingSafeEqual(digest(provided), digest(secret))) {
-      throw new UnauthorizedError('Invalid Wheelbase webhook secret');
-    }
-  },
-
   /** Records a new or changed Wheelbase reservation and keeps the car's calendar in step. Safe to receive twice. */
-  async ingest(input: WheelbaseReservationInput): Promise<{ reservationId: string; state: WheelbaseReservationState; linked: boolean; ignored?: 'stale' }> {
+  async ingest(
+    input: WheelbaseReservationInput,
+    extra: ReservationExtra = {},
+    now = new Date(),
+  ): Promise<{ reservationId: string; state: WheelbaseReservationState; linked: boolean; ignored?: 'stale' | 'unchanged' }> {
     const existing = await WheelbaseReservationModel.findById(input.reservationId).lean<WheelbaseReservationDoc>();
-    // Zapier can deliver out of order; an older update must not undo a newer one.
+    // A slow read can land after a newer one; an older update must not undo a newer one.
     if (existing?.sourceUpdatedAt && input.updatedAt && input.updatedAt < existing.sourceUpdatedAt) {
       return { reservationId: existing._id, state: existing.state, linked: !!existing.vehicleId, ignored: 'stale' };
     }
@@ -76,7 +62,10 @@ export const wheelbaseReservationService = {
     const rentalId = Number(input.rentalId);
     const vehicle = await VehicleModel.findOne({ 'wheelbase.rentalId': rentalId, deletedAt: null }).select('_id hubId make model year').lean<{ _id: string; hubId?: string; make?: string; model?: string; year?: number }>();
     const state = reservationState(input.status);
-    const amountCents = toCents(input.amount);
+    const amountCents = extra.money?.subtotalCents;
+    if (existing && existing.sourceUpdatedAt && input.updatedAt && +existing.sourceUpdatedAt === +input.updatedAt && existing.state === state) {
+      return { reservationId: existing._id, state, linked: !!existing.vehicleId, ignored: 'unchanged' };
+    }
 
     await WheelbaseReservationModel.updateOne(
       { _id: input.reservationId },
@@ -91,6 +80,13 @@ export const wheelbaseReservationService = {
           ...(amountCents !== undefined ? { amountCents } : {}),
           ...(input.renterName ? { renterName: input.renterName } : {}),
           ...(input.updatedAt ? { sourceUpdatedAt: input.updatedAt } : {}),
+          source: 'api',
+          ...(extra.money ? { money: extra.money } : {}),
+          ...(extra.sourceCreatedAt ? { sourceCreatedAt: extra.sourceCreatedAt } : {}),
+          ...(extra.customerId ? { customerId: extra.customerId } : {}),
+          ...(extra.listingName ? { listingName: extra.listingName } : {}),
+          ...(extra.userId ? { userId: extra.userId } : {}),
+          ...(extra.terms ? { acceptedTerms: extra.terms } : {}),
         },
       },
       { upsert: true },
@@ -99,13 +95,23 @@ export const wheelbaseReservationService = {
     const ref = `wheelbase:${input.reservationId}`;
     if (!vehicle) {
       logger.warn({ reservationId: input.reservationId, rentalId }, 'wheelbase reservation for a listing not linked to any car');
-    } else if (state === 'cancelled') {
+    } else if (state === 'cancelled' || state === 'pending') {
       await availabilityService.releaseBooking(ref);
     } else {
       await availabilityService.reserveExternal(vehicle._id, input.from, input.to, ref);
     }
 
-    if (vehicle && !existing && state === 'active') await this.tellCity(vehicle, input);
+    const fresh = !extra.sourceCreatedAt || now.getTime() - extra.sourceCreatedAt.getTime() < FRESH_MS;
+    if (fresh && state === 'pending' && !existing) {
+      emit(EVENTS.WHEELBASE_REQUEST_RECEIVED, input.reservationId, {
+        reservationId: input.reservationId,
+        car: extra.listingName ?? (vehicle ? [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') : `listing ${rentalId}`),
+        from: input.from.toISOString().slice(0, 10),
+        to: input.to.toISOString().slice(0, 10),
+        renterName: input.renterName,
+      });
+    }
+    if (vehicle && fresh && state === 'active' && (!existing || existing.state === 'pending')) await this.tellCity(vehicle, input);
     return { reservationId: input.reservationId, state, linked: !!vehicle };
   },
 
@@ -140,7 +146,7 @@ export const wheelbaseReservationService = {
     const rows = await WheelbaseReservationModel.find({ rentalId, vehicleId: { $exists: false } }).lean<WheelbaseReservationDoc[]>();
     for (const r of rows) {
       await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { vehicleId, ...(car?.hubId ? { hubId: car.hubId } : {}) } });
-      if (r.state !== 'cancelled') await availabilityService.reserveExternal(vehicleId, r.period.start, r.period.end, `wheelbase:${r._id}`);
+      if (r.state === 'active' || r.state === 'completed') await availabilityService.reserveExternal(vehicleId, r.period.start, r.period.end, `wheelbase:${r._id}`);
     }
     return rows.length;
   },
@@ -148,8 +154,8 @@ export const wheelbaseReservationService = {
   /** Trips that ended in [start, end) for a city: what its statement counts. */
   async completedTotals(hubId: string, start: Date, end: Date): Promise<{ trips: number; grossCents: number }> {
     const [row] = await WheelbaseReservationModel.aggregate<{ trips: number; gross: number }>([
-      // Not every dealer marks a trip returned in Wheelbase, so any uncancelled trip that has ended counts.
-      { $match: { hubId, state: { $ne: 'cancelled' }, 'period.end': { $gte: start, $lt: end } } },
+      // Not every dealer marks a trip returned in Wheelbase, so any approved trip that has ended counts; requests never do.
+      { $match: { hubId, state: { $in: ['active', 'completed'] }, 'period.end': { $gte: start, $lt: end } } },
       { $group: { _id: null, trips: { $sum: 1 }, gross: { $sum: { $ifNull: ['$amountCents', 0] } } } },
     ]).exec();
     return { trips: row?.trips ?? 0, grossCents: row?.gross ?? 0 };

@@ -232,21 +232,74 @@ export default function CarInsurancePage() {
 }
 
 function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarRow[] }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
   const q = useQuery({ queryKey: ['wheelbase-reservations', hubId], queryFn: () => adminApi.wheelbaseReservations(hubId || undefined) });
   const carName = useMemo(() => new Map(cars.map((c) => [c._id, c.name])), [cars]);
+  const waiting = q.data?.filter((r) => r.state === 'pending').length ?? 0;
+
+  const act = useMutation({
+    mutationFn: (v: { id: string; action: 'approve' | 'decline' | 'cancel'; reason?: string }) => adminApi.wheelbaseAct(v.id, v.action, v.reason),
+    onSuccess: (_r, v) => {
+      void qc.invalidateQueries({ queryKey: ['wheelbase-reservations'] });
+      toast({ tone: 'success', title: v.action === 'approve' ? 'Approved' : v.action === 'decline' ? 'Declined' : 'Cancelled', description: 'Wheelbase has emailed the guest.' });
+    },
+    onError: (e) => toast({ tone: 'error', title: 'Wheelbase said no', description: fail(e, 'The booking couldn’t be changed. Try again or use the Wheelbase dashboard.') }),
+  });
+
+  const ask = async (r: WheelbaseReservationRow, action: 'approve' | 'decline' | 'cancel') => {
+    const who = r.renterName || 'the guest';
+    const when = reservationDates(r.period.start, r.period.end);
+    const copy = {
+      approve: { title: 'Approve this request?', description: `${who}, ${when}. Wheelbase emails them to pay and sign.`, confirmLabel: 'Approve', tone: 'default' as const },
+      decline: { title: 'Decline this request?', description: `${who}, ${when}. Wheelbase tells them it was declined.`, confirmLabel: 'Decline', tone: 'destructive' as const },
+      cancel: { title: 'Cancel this booking?', description: `${who}, ${when}. Wheelbase applies the car’s cancellation policy to any refund.`, confirmLabel: 'Cancel booking', tone: 'destructive' as const },
+    }[action];
+    const { ok, reason } = await confirm({ ...copy, cancelLabel: 'Keep it', reason: action === 'approve' ? undefined : { label: 'Note to the guest (optional)' } });
+    if (ok) act.mutate({ id: r._id, action, reason: reason.trim() || undefined });
+  };
+
+  const total = (r: WheelbaseReservationRow) => r.money?.totalCents ?? r.amountCents;
+  const busy = (id: string) => act.isPending && act.variables?.id === id;
   const columns: Column<WheelbaseReservationRow>[] = [
-    { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? 'Car' : <span className="text-warning">Listing {r.rentalId} not linked</span>) },
+    { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? r.listingName ?? 'Car' : <span className="text-warning">{r.listingName ?? `Listing ${r.rentalId}`} not linked</span>) },
     { header: 'Dates', cell: (r) => reservationDates(r.period.start, r.period.end), sortValue: (r) => r.period.start },
-    { header: 'Guest', cell: (r) => r.renterName || '–', hideOnMobile: true },
-    { header: 'Status', cell: (r) => <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge> },
-    { header: 'Rental amount', numeric: true, cell: (r) => reservationAmount(r.amountCents, r.currency), sortValue: (r) => r.amountCents ?? 0 },
+    { header: 'Guest', cell: (r) => <span>{r.renterName || '–'}{r.userId ? <span className="block text-xs text-muted-foreground">Booked on CrossCubes</span> : null}</span>, hideOnMobile: true },
+    { header: 'Status', cell: (r) => <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>, sortValue: (r) => r.state },
+    { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
+    {
+      header: 'Paid',
+      numeric: true,
+      hideOnMobile: true,
+      cell: (r) => (r.money?.paidCents !== undefined ? reservationAmount(r.money.paidCents, r.currency) : '–'),
+    },
     { header: 'Wheelbase no.', cell: (r) => r._id, hideOnMobile: true },
+    {
+      header: '',
+      cell: (r) =>
+        r.state === 'pending' ? (
+          <span className="flex justify-end gap-2">
+            <Button size="sm" loading={busy(r._id)} onClick={() => void ask(r, 'approve')}>Approve</Button>
+            <Button size="sm" variant="outline" disabled={busy(r._id)} onClick={() => void ask(r, 'decline')}>Decline</Button>
+          </span>
+        ) : r.state === 'active' ? (
+          <span className="flex justify-end">
+            <Button size="sm" variant="ghost" loading={busy(r._id)} onClick={() => void ask(r, 'cancel')}>Cancel</Button>
+          </span>
+        ) : null,
+    },
   ];
   return (
     <section className="space-y-3" aria-labelledby="wb-bookings">
       <div>
         <h2 id="wb-bookings" className="text-lg font-semibold">Wheelbase bookings</h2>
-        <p className="text-sm text-muted-foreground">Every trip booked and paid through Wheelbase arrives here on its own, blocks the car’s dates and counts in the city’s statement.</p>
+        <p className="text-sm text-muted-foreground">Every request and trip in Wheelbase arrives here on its own. Approved trips block the car’s dates and count in the city’s statement; requests don’t.</p>
+        {waiting > 0 && (
+          <p role="status" className="mt-2 text-sm font-medium text-warning">
+            {waiting} request{waiting === 1 ? '' : 's'} waiting for an answer. Wheelbase lets unanswered requests expire.
+          </p>
+        )}
       </div>
       <DataTable
         columns={columns}
@@ -256,7 +309,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
         onRetry={() => void q.refetch()}
         errorMessage="We couldn’t load the Wheelbase bookings."
         emptyTitle="No Wheelbase bookings yet"
-        emptyDescription="They appear here once the Zapier connection is on and a guest books."
+        emptyDescription="They appear here once the Wheelbase API key is on the server, or the Zapier connection is on."
         caption={q.data ? `${q.data.length} bookings` : undefined}
       />
     </section>
@@ -414,6 +467,11 @@ function SettingsCard({ data }: { data: WheelbaseOverview }) {
             <Input type="number" min={30} max={365} value={draft.calendarDays} onChange={(e) => setDraft((d) => ({ ...d, calendarDays: e.target.value }))} />
           </Field>
         </div>
+        <p role="status" className={data.apiConfigured ? 'text-sm text-muted-foreground' : 'text-sm font-medium text-warning'}>
+          {data.apiConfigured
+            ? 'Wheelbase API connected: guests book on CrossCubes, and bookings arrive here on every read.'
+            : 'The server has no Wheelbase API key, so no car can be booked. Set WHEELBASE_ACCESS_TOKEN on the server.'}
+        </p>
         <div className="grid gap-3 lg:grid-cols-2">
           {toggle('requireApproved', 'Approved cars only', 'Guests only see and book cars Wheelbase has approved. Turning this off lets uninsured cars be booked.')}
           {toggle('enforceMinAge', 'Driver minimum age', 'Refuse a driver younger than the car’s Wheelbase minimum, at booking and again at pickup.')}
