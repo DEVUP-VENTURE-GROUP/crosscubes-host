@@ -69,6 +69,8 @@ export interface WbTrip {
   end: string;
   status: string;
   state: 'pending' | 'active' | 'completed' | 'cancelled';
+  /** Wheelbase opened checkout but the guest has not submitted it yet. */
+  checkoutOpen: boolean;
   currency: string;
   money: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number } | null;
   canPay: boolean;

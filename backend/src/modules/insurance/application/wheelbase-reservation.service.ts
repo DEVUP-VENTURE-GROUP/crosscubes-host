@@ -33,6 +33,9 @@ export function reservationState(status: string): WheelbaseReservationState {
   return 'active';
 }
 
+/** A booking Wheelbase opened for checkout that the guest has not submitted yet: not a request anyone can answer. */
+export const isDraft = (status?: string): boolean => /draft/i.test(status ?? '');
+
 /** What is known about a booking beyond its dates and status. */
 export interface ReservationExtra {
   money?: WheelbaseMoney;
@@ -102,7 +105,8 @@ export const wheelbaseReservationService = {
     }
 
     const fresh = !extra.sourceCreatedAt || now.getTime() - extra.sourceCreatedAt.getTime() < FRESH_MS;
-    if (fresh && state === 'pending' && !existing) {
+    // Staff hear about a request once the guest has submitted it, not while checkout is still open.
+    if (fresh && state === 'pending' && !isDraft(input.status) && (!existing || isDraft(existing.status))) {
       emit(EVENTS.WHEELBASE_REQUEST_RECEIVED, input.reservationId, {
         reservationId: input.reservationId,
         car: extra.listingName ?? (vehicle ? [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') : `listing ${rentalId}`),

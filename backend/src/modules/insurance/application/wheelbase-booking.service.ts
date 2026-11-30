@@ -14,7 +14,7 @@ import { eligibilityService } from '../../bookings/application/eligibility.servi
 import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
 import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
-import { wheelbaseReservationService, reservationState } from './wheelbase-reservation.service';
+import { wheelbaseReservationService, reservationState, isDraft } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -151,7 +151,8 @@ async function assertMayBook(userId: string, car: VehicleDoc, input: BookInput, 
     throw new ConflictError(`This car must be booked at least ${label} before pickup. Pick a later date.`, 'ADVANCE_NOTICE');
   }
 
-  const open = await WheelbaseReservationModel.countDocuments({ userId, state: 'pending' });
+  // Unfinished checkouts are not requests, so abandoning one never uses up the guest's allowance.
+  const open = await WheelbaseReservationModel.countDocuments({ userId, state: 'pending', status: { $not: /draft/i } });
   if (open >= cfg.booking.maxOpenPendingPerGuest) {
     throw new ConflictError('You have too many booking requests waiting. Finish or cancel one before requesting another.', 'TOO_MANY_OPEN_REQUESTS');
   }
@@ -215,6 +216,7 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     end: r.period.end.toISOString().slice(0, 10),
     status: r.status,
     state: r.state,
+    checkoutOpen: r.state === 'pending' && isDraft(r.status),
     currency: r.currency,
     money: r.money ?? null,
     canPay: (OPEN_STATES as readonly string[]).includes(r.state) && (r.money?.balanceCents ?? 1) > 0,
@@ -426,7 +428,9 @@ export const wheelbaseBookingService = {
     assertConfigured();
     const r = await WheelbaseReservationModel.findById(reservationId).lean<WheelbaseReservationDoc>();
     if (!r) throw new NotFoundError('Booking');
-    if (action !== 'cancel' && r.state !== 'pending') throw new ConflictError('Only a request waiting for an answer can be approved or declined.', 'NOT_PENDING');
+    if (action !== 'cancel' && (r.state !== 'pending' || isDraft(r.status))) {
+      throw new ConflictError(isDraft(r.status) ? 'The guest hasn’t finished checkout yet, so there is nothing to answer.' : 'Only a request waiting for an answer can be approved or declined.', 'NOT_PENDING');
+    }
     if (action === 'cancel' && r.state !== 'active' && r.state !== 'pending') throw new ConflictError('This booking is already closed.', 'BOOKING_CLOSED');
     let b: WbBooking;
     try {

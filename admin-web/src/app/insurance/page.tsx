@@ -237,7 +237,8 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ['wheelbase-reservations', hubId], queryFn: () => adminApi.wheelbaseReservations(hubId || undefined) });
   const carName = useMemo(() => new Map(cars.map((c) => [c._id, c.name])), [cars]);
-  const waiting = q.data?.filter((r) => r.state === 'pending').length ?? 0;
+  const isDraft = (r: WheelbaseReservationRow) => r.state === 'pending' && /draft/i.test(r.status);
+  const waiting = q.data?.filter((r) => r.state === 'pending' && !isDraft(r)).length ?? 0;
 
   const act = useMutation({
     mutationFn: (v: { id: string; action: 'approve' | 'decline' | 'cancel'; reason?: string }) => adminApi.wheelbaseAct(v.id, v.action, v.reason),
@@ -266,7 +267,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
     { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? r.listingName ?? 'Car' : <span className="text-warning">{r.listingName ?? `Listing ${r.rentalId}`} not linked</span>) },
     { header: 'Dates', cell: (r) => reservationDates(r.period.start, r.period.end), sortValue: (r) => r.period.start },
     { header: 'Guest', cell: (r) => <span>{r.renterName || '–'}{r.userId ? <span className="block text-xs text-muted-foreground">Booked on CrossCubes</span> : null}</span>, hideOnMobile: true },
-    { header: 'Status', cell: (r) => <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>, sortValue: (r) => r.state },
+    { header: 'Status', cell: (r) => (isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>), sortValue: (r) => r.state },
     { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
     {
       header: 'Paid',
@@ -278,7 +279,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
     {
       header: '',
       cell: (r) =>
-        r.state === 'pending' ? (
+        isDraft(r) ? null : r.state === 'pending' ? (
           <span className="flex justify-end gap-2">
             <Button size="sm" loading={busy(r._id)} onClick={() => void ask(r, 'approve')}>Approve</Button>
             <Button size="sm" variant="outline" disabled={busy(r._id)} onClick={() => void ask(r, 'decline')}>Decline</Button>

@@ -72,7 +72,7 @@ export function WheelbaseTrips() {
       {cancel.isError && <p role="alert" className="text-sm text-destructive">{cancel.error instanceof ApiError ? cancel.error.message : 'The booking couldn’t be cancelled. Please try again.'}</p>}
       {pay.isError && <p role="alert" className="text-sm text-destructive">{pay.error instanceof ApiError ? pay.error.message : 'The payment page couldn’t be opened. Please try again.'}</p>}
       {trips.data.map((t) => {
-        const s = STATE[t.state];
+        const s = t.checkoutOpen ? { label: 'Checkout not finished', tone: 'bg-muted text-muted-foreground', next: 'Nothing is booked or charged yet. Continue checkout on Wheelbase to request the car.' } : STATE[t.state];
         return (
           <Card key={t.id}>
             <CardContent className="flex gap-4 p-4">
@@ -94,14 +94,14 @@ export function WheelbaseTrips() {
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>
                 <div className="flex flex-wrap gap-3 pt-1 text-sm">
-                  {t.state !== 'cancelled' && (
+                  {t.state !== 'cancelled' && !t.checkoutOpen && (
                     <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === t.id} onClick={() => setOpenDocs((d) => (d === t.id ? null : t.id))}>
                       Documents
                     </button>
                   )}
                   {(t.state === 'pending' || t.state === 'active') && (
                     <button type="button" className="font-medium text-muted-foreground underline-offset-2 hover:underline" disabled={cancel.isPending} onClick={() => void askCancel(t)}>
-                      {t.state === 'pending' ? 'Withdraw request' : 'Cancel trip'}
+                      {t.checkoutOpen ? 'Discard' : t.state === 'pending' ? 'Withdraw request' : 'Cancel trip'}
                     </button>
                   )}
                 </div>

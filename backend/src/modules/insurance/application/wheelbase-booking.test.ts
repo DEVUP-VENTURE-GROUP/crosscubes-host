@@ -121,6 +121,17 @@ describe('reading bookings from the Wheelbase API', () => {
     expect((await AvailabilityModel.find({ vehicleId: 'car-1' }).lean()).map((d) => d.dayKey).sort()).toEqual(['2026-12-20', '2026-12-21']);
   });
 
+  it('alerts staff only once the guest has submitted checkout, not while it is a draft, and refuses to approve a draft', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 5, status: 'draft' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(emitted.filter((e) => e.name === EVENTS.WHEELBASE_REQUEST_RECEIVED)).toHaveLength(0);
+    await expect(wheelbaseBookingService.act('5', 'approve')).rejects.toThrow('hasn’t finished checkout');
+
+    api.listBookings.mockResolvedValue([booking({ id: 5, status: 'negotiating', updated_at: '2026-12-01T14:30:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(emitted.filter((e) => e.name === EVENTS.WHEELBASE_REQUEST_RECEIVED)).toHaveLength(1);
+  });
+
   it('alerts staff once for a fresh request, never for old ones met on the first read', async () => {
     api.listBookings.mockResolvedValue([booking({ id: 1 }), booking({ id: 2, created_at: '2026-10-01T00:00:00Z' })]);
     await wheelbaseBookingService.syncBookings(NOW);
