@@ -1,6 +1,9 @@
 'use client';
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileText } from 'lucide-react';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -19,7 +22,41 @@ const usd = (cents: number, currency: string) => new Intl.NumberFormat('en-US', 
 const dateText = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 /** Trips the guest booked on CrossCubes through Wheelbase; renders nothing while there are none. */
+function TripDocuments({ id }: { id: string }) {
+  const docs = useQuery({ queryKey: ['wb-docs', id], queryFn: () => wheelbaseApi.documents(id), staleTime: 60_000 });
+  if (docs.isLoading) return <Skeleton className="h-5 w-48" />;
+  if (docs.isError) return <p className="text-sm text-destructive">{docs.error instanceof ApiError ? docs.error.message : 'Documents couldn’t be loaded.'}</p>;
+  if (!docs.data?.length) return <p className="text-sm text-muted-foreground">Your receipt and rental agreement appear here once Wheelbase confirms the trip.</p>;
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {docs.data.map((d) => (
+        <li key={d.type}>
+          <a href={d.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline"><FileText className="h-3.5 w-3.5" />{d.label}</a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function WheelbaseTrips() {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [openDocs, setOpenDocs] = useState<string | null>(null);
+  const cancel = useMutation({
+    mutationFn: (v: { id: string; reason?: string }) => wheelbaseApi.cancel(v.id, v.reason),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['wb-trips'] }),
+  });
+  const askCancel = async (t: WbTrip) => {
+    const { ok, reason } = await confirm({
+      title: t.state === 'pending' ? 'Withdraw this request?' : 'Cancel this trip?',
+      description: t.state === 'pending' ? 'The car is released and nothing is charged.' : 'Wheelbase applies the car’s cancellation policy to any refund and emails you the details.',
+      confirmLabel: t.state === 'pending' ? 'Withdraw request' : 'Cancel trip',
+      cancelLabel: 'Keep it',
+      tone: 'destructive',
+      reason: { label: 'Reason (optional)' },
+    });
+    if (ok) cancel.mutate({ id: t.id, reason: reason.trim() || undefined });
+  };
   const trips = useQuery({ queryKey: ['wb-trips'], queryFn: wheelbaseApi.mine, staleTime: 30_000 });
   const pay = useMutation({
     mutationFn: (id: string) => wheelbaseApi.payLink(id),
@@ -32,6 +69,7 @@ export function WheelbaseTrips() {
   return (
     <section aria-labelledby="wb-trips" className="space-y-3">
       <h2 id="wb-trips" className="text-lg font-semibold">Booked on CrossCubes</h2>
+      {cancel.isError && <p role="alert" className="text-sm text-destructive">{cancel.error instanceof ApiError ? cancel.error.message : 'The booking couldn’t be cancelled. Please try again.'}</p>}
       {pay.isError && <p role="alert" className="text-sm text-destructive">{pay.error instanceof ApiError ? pay.error.message : 'The payment page couldn’t be opened. Please try again.'}</p>}
       {trips.data.map((t) => {
         const s = STATE[t.state];
@@ -55,6 +93,19 @@ export function WheelbaseTrips() {
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>
+                <div className="flex flex-wrap gap-3 pt-1 text-sm">
+                  {t.state !== 'cancelled' && (
+                    <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === t.id} onClick={() => setOpenDocs((d) => (d === t.id ? null : t.id))}>
+                      Documents
+                    </button>
+                  )}
+                  {(t.state === 'pending' || t.state === 'active') && (
+                    <button type="button" className="font-medium text-muted-foreground underline-offset-2 hover:underline" disabled={cancel.isPending} onClick={() => void askCancel(t)}>
+                      {t.state === 'pending' ? 'Withdraw request' : 'Cancel trip'}
+                    </button>
+                  )}
+                </div>
+                {openDocs === t.id && <TripDocuments id={t.id} />}
               </div>
               {t.canPay && (
                 <Button className="self-center" size="sm" loading={pay.isPending && pay.variables === t.id} onClick={() => pay.mutate(t.id)}>

@@ -32,12 +32,17 @@ export function TripDatesField({
   end,
   onChange,
   earliest,
+  dateOnly = false,
+  blocked,
 }: {
   start: string;
   end: string;
   onChange: (start: string, end: string) => void;
   /** Soonest a trip can start (platform lead time or the car's notice). */
   earliest?: Date;
+  /** Days only: the handover times are set by the car's owner, so no time is picked. */
+  dateOnly?: boolean;
+  blocked?: Set<string>;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -86,7 +91,7 @@ export function TripDatesField({
               <span className="flex items-center gap-1.5 truncate text-sm font-medium">
                 <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 {fmt(v)}
-                {v && <span className="text-muted-foreground">· {formatClock(timeOf(v))}</span>}
+                {v && !dateOnly && <span className="text-muted-foreground">· {formatClock(timeOf(v))}</span>}
               </span>
             </button>
           );
@@ -97,9 +102,9 @@ export function TripDatesField({
         // Anchored to the panel rather than the field, so it cannot spill off
         // the side of a phone. The panel itself is only 400px on desktop.
         <div className="absolute inset-x-0 top-full z-40 mt-2 rounded-lg border border-border bg-card p-4 shadow-2xl">
-          <DateRangePicker compact earliest={earliest} from={dateOf(start)} to={dateOf(end)} onChange={setDates} />
+          <DateRangePicker compact earliest={earliest} blocked={blocked} from={dateOf(start)} to={dateOf(end)} onChange={setDates} />
 
-          <div className="mt-4 grid grid-cols-2 gap-4 border-t border-border pt-3">
+          {!dateOnly && <div className="mt-4 grid grid-cols-2 gap-4 border-t border-border pt-3">
             <TimeField
               label="Pick-up"
               value={timeOf(start)}
@@ -111,7 +116,7 @@ export function TripDatesField({
               value={timeOf(end)}
               onChange={(t) => onChange(start, join(dateOf(end), t))}
             />
-          </div>
+          </div>}
 
           <button
             type="button"

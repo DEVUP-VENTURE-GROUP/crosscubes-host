@@ -33,12 +33,15 @@ export function DateRangePicker({
   onChange,
   compact = false,
   earliest,
+  blocked,
 }: {
   from: string;
   to: string;
   onChange: (from: string, to: string) => void;
   compact?: boolean;
   earliest?: Date;
+  /** Days the car is already taken (YYYY-MM-DD); they can't be picked or spanned. */
+  blocked?: Set<string>;
 }) {
   const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
   const [offset, setOffset] = useState(0);
@@ -55,10 +58,17 @@ export function DateRangePicker({
   const lo = provisional ? provisional[0] : from;
   const hi = provisional ? provisional[1] : to;
 
+  const spansBlocked = (a: string, b: string) => {
+    if (!blocked?.size) return false;
+    for (const d of blocked) if (d >= a && d <= b) return true;
+    return false;
+  };
+
   const pick = (key: string) => {
     if (!anchor) { setAnchor(key); return; }
     const [a, b] = [anchor, key].sort();
-    if (a === b) { setAnchor(key); return; }
+    // A range across a taken day restarts from the day just clicked instead of being accepted.
+    if (a === b || spansBlocked(a, b)) { setAnchor(key); return; }
     onChange(a, b);
     setAnchor(null);
     setHover(null);
@@ -124,7 +134,8 @@ export function DateRangePicker({
               {Array.from({ length: mo.days }).map((_, i) => {
                 const date = new Date(mo.y, mo.m, i + 1);
                 const key = iso(date);
-                const past = date < today || (!!earliest && date.getTime() + 86_400_000 <= earliest.getTime());
+                const taken = !!blocked?.has(key);
+                const past = date < today || (!!earliest && date.getTime() + 86_400_000 <= earliest.getTime()) || taken;
                 const isStart = key === lo;
                 const isEnd = key === hi;
                 const inRange = !!lo && !!hi && key > lo && key < hi;
@@ -137,11 +148,12 @@ export function DateRangePicker({
                     disabled={past}
                     onClick={() => pick(key)}
                     onMouseEnter={() => anchor && setHover(key)}
-                    aria-label={date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}
+                    aria-label={`${date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}${taken ? ', not available' : ''}`}
                     aria-pressed={isStart || isEnd}
                     className={cn(
                       'relative h-10 w-full text-sm transition-colors',
                       past && 'cursor-not-allowed opacity-25',
+                      taken && 'line-through',
                       /* range band - drawn on the full cell width */
                       inRange && 'bg-primary/10',
                       isStart && !!hi && 'rounded-s-full bg-primary/10',

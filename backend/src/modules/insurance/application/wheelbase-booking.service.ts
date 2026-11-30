@@ -12,7 +12,7 @@ import { userService } from '../../users/application/user.service';
 import { userRepository } from '../../users/infrastructure/user.repository';
 import { eligibilityService } from '../../bookings/application/eligibility.service';
 import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
-import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbQuote } from '../infrastructure/wheelbase-api.client';
+import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
 import { wheelbaseReservationService, reservationState } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
@@ -103,7 +103,12 @@ export interface BookInput {
   discountCode?: string;
   /** The Terms version the guest ticked; must be the current one. */
   acceptedTermsVersion?: string;
+  /** Deliver to this address instead of pickup at the car's location; Wheelbase prices the fee. */
+  delivery?: WbDelivery;
 }
+
+const deliveryOf = (input: BookInput) => (input.delivery ? { delivery: { ...input.delivery, address: { country: 'US', ...input.delivery.address } } } : {});
+const AVAILABILITY_DAYS = 365;
 
 /** Who is booking and from where, for the risk check and the Terms record. */
 export type BookingContext = Omit<RiskContextInput, 'userId' | 'context'>;
@@ -172,6 +177,14 @@ const splitName = (u: { name?: string; firstName?: string; lastName?: string }) 
 
 const OPEN_STATES = ['pending', 'active'] as const;
 
+const GUEST_DOCS = new Map([
+  ['receipt', 'Receipt'],
+  ['contract', 'Rental agreement'],
+  ['insurance_binder', 'Insurance certificate'],
+  ['protection_packages', 'Protection details'],
+  ['pre_arrival_checklist', 'Before pickup checklist'],
+]);
+
 function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>) {
   return {
     id: r._id,
@@ -209,20 +222,41 @@ export const wheelbaseBookingService = {
     return { bookings: rows.length, changed };
   },
 
-  /** Protection tiers and extras Wheelbase offers on this car. */
+  /** Everything Wheelbase offers on this car for the booking box: protection, extras, delivery, prices, pickup place and taken days. */
   async options(vehicleId: string) {
     assertConfigured();
     const car = await bookableCar(vehicleId);
+    const id = car.wheelbase.rentalId;
+    const from = new Date().toISOString().slice(0, 10);
+    const to = new Date(Date.now() + AVAILABILITY_DAYS * 86_400_000).toISOString().slice(0, 10);
     try {
-      const [insurance, addons] = await Promise.all([wheelbaseApi.insuranceOptions(car.wheelbase.rentalId), wheelbaseApi.addons(car.wheelbase.rentalId)]);
+      const [insurance, addons, listing, availability, locations] = await Promise.all([
+        wheelbaseApi.insuranceOptions(id),
+        wheelbaseApi.addons(id),
+        wheelbaseApi.listing(id),
+        wheelbaseApi.availability(id, from, to),
+        // Pickup hours are a nicety; the box still works without them.
+        wheelbaseApi.locations().catch(() => []),
+      ]);
+      const place = listing.location?.id ? locations.find((l) => l.id === listing.location!.id) : undefined;
       return {
         insurance: insurance
           .sort((a, b) => a.tier - b.tier)
           .map((o) => ({ id: o.id, name: o.name, isDefault: o.is_default, description: o.description, disclaimer: o.disclaimer, pricePerDay: o.price_per_day, deductible: o.deductible, features: o.features })),
         addons: addons.map((a) => ({ id: a.id, name: a.name, description: a.description, price: a.price, daily: a.daily, percent: a.pricing_type === 'percent_of_rental' ? a.percent : 0, maxQuantity: a.max_quantity })),
+        delivery: listing.delivery?.available
+          ? { unit: listing.delivery.unit, included: listing.delivery.included, includedPeriod: listing.delivery.included_period, tiers: listing.delivery.tiers.map((t) => ({ upTo: t.up_to, perUnit: t.per_unit, minimumFee: t.minimum_fee })) }
+          : null,
+        prices: { day: listing.prices?.day ?? null, week: listing.prices?.week ?? null, month: listing.prices?.month ?? null },
+        securityDeposit: listing.security_deposit?.value ? listing.security_deposit : null,
+        instantBook: listing.instant_book === true,
+        rating: listing.rating ?? null,
+        reviewsCount: listing.reviews_count ?? 0,
+        pickup: listing.location ? { name: listing.location.name, city: listing.location.city, state: listing.location.state, hours: place?.hours?.pickup ?? null } : null,
+        unavailable: availability.unavailable.map((u) => ({ start: u.start_date.slice(0, 10), end: u.end_date.slice(0, 10) })),
       };
     } catch (err) {
-      return guestError(err, 'Protection options couldn’t be loaded. Please try again.');
+      return guestError(err, 'This car’s booking details couldn’t be loaded. Please try again.');
     }
   },
 
@@ -239,6 +273,7 @@ export const wheelbaseBookingService = {
         ...(input.insuranceOptionId ? { insurance_option_id: input.insuranceOptionId } : {}),
         ...(input.addons?.length ? { addons: input.addons } : {}),
         ...(input.discountCode ? { discount_code: input.discountCode } : {}),
+        ...deliveryOf(input),
       });
     } catch (err) {
       return guestError(err, 'The price couldn’t be worked out. Please try again.');
@@ -274,7 +309,7 @@ export const wheelbaseBookingService = {
     // Earlier closed requests for the same trip are counted in, so asking again after a decline is a new booking, not a replay of the old one.
     const earlier = await WheelbaseReservationModel.countDocuments({ userId, rentalId: car.wheelbase.rentalId, 'period.start': start, 'period.end': end });
     const key = createHash('sha256')
-      .update([userId, car.wheelbase.rentalId, input.start, input.end, input.insuranceOptionId ?? '', JSON.stringify(input.addons ?? []), input.discountCode ?? '', earlier].join('|'))
+      .update([userId, car.wheelbase.rentalId, input.start, input.end, input.insuranceOptionId ?? '', JSON.stringify(input.addons ?? []), input.discountCode ?? '', JSON.stringify(input.delivery ?? null), earlier].join('|'))
       .digest('hex');
     let booking: WbBooking;
     let customerId: number;
@@ -296,6 +331,7 @@ export const wheelbaseBookingService = {
           ...(input.insuranceOptionId ? { insurance_option_id: input.insuranceOptionId } : {}),
           ...(input.addons?.length ? { addons: input.addons } : {}),
           ...(input.discountCode ? { discount_code: input.discountCode } : {}),
+          ...deliveryOf(input),
         },
         key,
       );
@@ -342,6 +378,26 @@ export const wheelbaseBookingService = {
     const url = await this.linkFor(r);
     if (!url) throw new ExternalServiceError('Wheelbase couldn’t open the payment page just now. Please try again, or contact us.');
     return { checkoutUrl: url };
+  },
+
+  /** The guest's own papers from Wheelbase: receipt, rental agreement, insurance certificate. */
+  async documents(userId: string, reservationId: string) {
+    assertConfigured();
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    if (!r) throw new NotFoundError('Booking');
+    try {
+      const docs = await wheelbaseApi.documents(Number(reservationId));
+      return docs.generated.filter((d) => GUEST_DOCS.has(d.type) && /^https:\/\//.test(d.url)).map((d) => ({ type: d.type, label: GUEST_DOCS.get(d.type)!, url: d.url }));
+    } catch (err) {
+      return guestError(err, 'Your documents couldn’t be loaded. Please try again.');
+    }
+  },
+
+  /** The guest withdraws their own request or cancels their trip; Wheelbase applies the car's cancellation policy to any refund. */
+  async cancelMine(userId: string, reservationId: string, reason?: string) {
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    if (!r) throw new NotFoundError('Booking');
+    return this.act(reservationId, 'cancel', reason);
   },
 
   /** Staff approve, decline or cancel a booking in Wheelbase; the guest is emailed by Wheelbase and the row refreshes at once. */

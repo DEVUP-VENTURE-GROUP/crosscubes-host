@@ -42,7 +42,20 @@ const tripBody = z.object({
   addons: z.array(z.object({ id: z.number().int().positive(), quantity: z.number().int().min(1).max(100) })).max(50).optional(),
   discountCode: z.string().trim().min(1).max(40).optional(),
   acceptedTermsVersion: z.string().trim().min(1).max(40).optional(),
+  delivery: z
+    .object({
+      address: z.object({
+        line_1: z.string().trim().min(1).max(120),
+        line_2: z.string().trim().max(120).optional(),
+        city: z.string().trim().min(1).max(80),
+        state: z.string().trim().regex(/^[A-Za-z]{2}$/, 'Use the 2-letter state'),
+        zip: z.string().trim().regex(/^\d{5}(-\d{4})?$/, 'Use a 5-digit ZIP code'),
+      }),
+      comment: z.string().trim().max(500).optional(),
+    })
+    .optional(),
 });
+const bookingId = z.object({ id: z.string().regex(/^\d{1,20}$/) });
 
 router.get(
   '/vehicles/:id/options',
@@ -90,6 +103,26 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     sendSuccess(res, await wheelbaseBookingService.mine(req.principal!.userId));
+  }),
+);
+
+router.get(
+  '/bookings/:id/documents',
+  authenticate,
+  validate({ params: bookingId }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.documents(req.principal!.userId, req.params.id));
+  }),
+);
+
+router.post(
+  '/bookings/:id/cancel',
+  authenticate,
+  bookLimiter,
+  validate({ params: bookingId, body: z.object({ reason: z.string().trim().max(500).optional() }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseBookingService.cancelMine(req.principal!.userId, req.params.id, req.body.reason));
   }),
 );
 

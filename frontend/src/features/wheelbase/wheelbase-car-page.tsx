@@ -1,13 +1,32 @@
 'use client';
 
 import { useState } from 'react';
-import { Users, Fuel, Gauge, MapPin, Check, Grid2x2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { useLenis } from 'lenis/react';
+import { Users, Fuel, Gauge, MapPin, Check, Grid2x2, Zap, Star, Clock } from 'lucide-react';
 import { FUEL_LABEL } from '@/lib/utils/format';
 import { PhotoLightbox } from '@/features/vehicles/components/photo-lightbox';
 import { ShareButton } from '@/features/vehicles/components/share-button';
 import { WishlistButton } from '@/features/favorites/wishlist-button';
 import type { Vehicle } from '@/features/vehicles/types';
 import { WheelbaseBookPanel } from './wheelbase-book-panel';
+import { wheelbaseApi, type WbCarOptions } from './api';
+
+const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+const clock = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return new Date(2000, 0, 1, h, m || 0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+};
+
+/** Pickup hours as Wheelbase lists them, one line per day that has them; nothing when none are set. */
+function hoursText(hours: NonNullable<WbCarOptions['pickup']>['hours']): string[] {
+  if (!hours) return [];
+  return DAYS.filter((d) => hours[d]).map((d) => {
+    const h = hours[d];
+    const name = d[0].toUpperCase() + d.slice(1, 3);
+    return h.closed ? `${name}: closed` : h.open && h.close ? `${name}: ${clock(h.open)} – ${clock(h.close)}` : '';
+  }).filter(Boolean);
+}
 
 const featureLabel = (f: string) => f.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
@@ -16,6 +35,17 @@ export function WheelbaseCarPage({ v, bookable, from, to }: { v: Vehicle; bookab
   const [lightbox, setLightbox] = useState<number | null>(null);
   const photos = v.photos ?? [];
   const name = `${v.year} ${v.make} ${v.model}`;
+  // Same query as the booking box, so it is fetched once.
+  const options = useQuery({ queryKey: ['wb-options', v._id], queryFn: () => wheelbaseApi.options(v._id), staleTime: 10 * 60_000, enabled: bookable });
+  const o = options.data;
+  const hours = hoursText(o?.pickup?.hours ?? null);
+  const lenis = useLenis();
+  const toBook = () => {
+    const box = document.getElementById('book');
+    if (!box) return;
+    if (lenis) lenis.scrollTo(box, { offset: -96 });
+    else box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="space-y-6 sm:space-y-10">
@@ -66,6 +96,14 @@ export function WheelbaseCarPage({ v, bookable, from, to }: { v: Vehicle; bookab
           <div>
             <h1 className="display text-3xl leading-tight sm:text-4xl">{v.make} {v.model} {v.year}</h1>
             <p className="mt-2 capitalize text-muted-foreground">{[v.bodyType, v.transmission].filter(Boolean).join(' · ')}</p>
+            {(o?.instantBook || (o?.rating && o.reviewsCount > 0)) && (
+              <div className="mt-3 flex flex-wrap gap-3 text-sm">
+                {o.rating && o.reviewsCount > 0 ? (
+                  <span className="inline-flex items-center gap-1"><Star className="h-4 w-4 fill-current text-warning" />{o.rating.toFixed(1)} ({o.reviewsCount} review{o.reviewsCount === 1 ? '' : 's'})</span>
+                ) : null}
+                {o.instantBook && <span className="inline-flex items-center gap-1 text-primary"><Zap className="h-4 w-4" />Instant book</span>}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2.5">
@@ -76,9 +114,32 @@ export function WheelbaseCarPage({ v, bookable, from, to }: { v: Vehicle; bookab
 
           <section className="border-t border-border pt-8">
             <h2 className="mb-3 text-2xl font-bold tracking-tight">Pickup & return</h2>
-            <p className="flex items-start gap-2 text-[17px]"><MapPin className="mt-1 h-4 w-4 shrink-0" />{v.location.address || v.location.city}</p>
+            <p className="flex items-start gap-2 text-[17px]">
+              <MapPin className="mt-1 h-4 w-4 shrink-0" />
+              {o?.pickup ? [o.pickup.name, [o.pickup.city, o.pickup.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ') : v.location.address || v.location.city}
+            </p>
+            {hours.length > 0 && (
+              <p className="mt-2 flex items-start gap-2 text-sm text-muted-foreground"><Clock className="mt-0.5 h-4 w-4 shrink-0" />{hours.join(' · ')}</p>
+            )}
+            {o?.delivery && <p className="mt-2 text-sm text-muted-foreground">Delivery to your address is available; choose it in the booking box to see the fee.</p>}
             <p className="mt-1 text-sm text-muted-foreground">The exact spot is in your trip details once you’ve booked.</p>
           </section>
+
+          {o && (o.prices.week || o.prices.month || o.securityDeposit) && (
+            <section className="border-t border-border pt-8">
+              <h2 className="mb-3 text-2xl font-bold tracking-tight">Prices</h2>
+              <dl className="grid grid-cols-2 gap-3 text-[15px] sm:grid-cols-4">
+                {([['Day', o.prices.day], ['Week', o.prices.week], ['Month', o.prices.month], ['Security deposit', o.securityDeposit]] as const)
+                  .filter(([, m]) => m && m.value > 0)
+                  .map(([label, m]) => (
+                    <div key={label} className="rounded-lg bg-muted/50 p-3">
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="font-semibold">{m!.display}</dd>
+                    </div>
+                  ))}
+              </dl>
+            </section>
+          )}
 
           {v.listing.description && (
             <section className="border-t border-border pt-8">
@@ -110,6 +171,14 @@ export function WheelbaseCarPage({ v, bookable, from, to }: { v: Vehicle; bookab
           )}
         </aside>
       </div>
+
+      {bookable && (
+        // Phones reach the booking box from anywhere on the page.
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur lg:hidden">
+          <span className="text-sm">{o?.prices.day ? <><span className="text-lg font-bold">{o.prices.day.display}</span> / day</> : name}</span>
+          <button type="button" onClick={toBook} className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground">Check dates &amp; book</button>
+        </div>
+      )}
     </div>
   );
 }

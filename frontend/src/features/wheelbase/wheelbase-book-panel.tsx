@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ShieldCheck, Lock } from 'lucide-react';
+import { ShieldCheck, Lock, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -12,10 +12,21 @@ import { cn } from '@/lib/utils/cn';
 import { useAuthStore } from '@/features/auth/store';
 import { usePlatformConfig, leadMinutes, bookingsOpen } from '@/features/platform/config';
 import { TripDatesField } from '@/features/vehicles/components/trip-dates-field';
-import { wheelbaseApi, type TripChoice } from './api';
+import { wheelbaseApi, type TripChoice, type WbDeliveryAddress } from './api';
 
 const day = (iso: string) => (iso ? iso.slice(0, 10) : '');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const EMPTY_ADDRESS: WbDeliveryAddress = { line_1: '', line_2: '', city: '', state: '', zip: '' };
+const addressReady = (a: WbDeliveryAddress) => !!a.line_1.trim() && !!a.city.trim() && /^[A-Za-z]{2}$/.test(a.state.trim()) && /^\d{5}$/.test(a.zip.trim());
+
+/** Every calendar day inside Wheelbase's taken ranges, so the picker can grey them out. */
+function takenDays(ranges: { start: string; end: string }[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of ranges) {
+    for (let t = Date.parse(`${r.start}T12:00:00Z`), last = Date.parse(`${r.end}T12:00:00Z`); t <= last; t += 86_400_000) out.add(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
 
 /** The car page's booking box: Wheelbase prices the trip live; the guest pays, signs and is checked on Wheelbase. */
 export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart, initialEnd }: { vehicleId: string; advanceNoticeHours: number; initialStart?: string; initialEnd?: string }) {
@@ -30,6 +41,9 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   const [code, setCode] = useState('');
   const [sent, setSent] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
+  const [deliver, setDeliver] = useState(false);
+  const [address, setAddress] = useState<WbDeliveryAddress>(EMPTY_ADDRESS);
+  const [deliveryTo, setDeliveryTo] = useState<WbDeliveryAddress | null>(null);
   const platform = usePlatformConfig();
   const open = bookingsOpen(platform.data);
   const terms = platform.data?.legal;
@@ -47,6 +61,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   }, [vehicleId]);
 
   const options = useQuery({ queryKey: ['wb-options', vehicleId], queryFn: () => wheelbaseApi.options(vehicleId), staleTime: 10 * 60_000 });
+  const blocked = useMemo(() => takenDays(options.data?.unavailable ?? []), [options.data]);
   useEffect(() => {
     if (insuranceId || !options.data?.insurance.length) return;
     setInsuranceId((options.data.insurance.find((o) => o.isDefault) ?? options.data.insurance[0]).id);
@@ -59,9 +74,10 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     ...(insuranceId ? { insuranceOptionId: insuranceId } : {}),
     ...(Object.keys(addons).length ? { addons: Object.entries(addons).map(([id, quantity]) => ({ id: Number(id), quantity })) } : {}),
     ...(code ? { discountCode: code } : {}),
+    ...(deliver && deliveryTo ? { delivery: { address: { ...deliveryTo, line_2: deliveryTo.line_2 || undefined, state: deliveryTo.state.toUpperCase() } } } : {}),
     ...(terms?.termsVersion ? { acceptedTermsVersion: terms.termsVersion } : {}),
   };
-  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading;
+  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading && (!deliver || !!deliveryTo);
   const quote = useQuery({
     queryKey: ['wb-quote', { ...choice, acceptedTermsVersion: undefined }],
     queryFn: () => wheelbaseApi.quote(choice),
@@ -102,10 +118,55 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   }
 
   return (
-    <div className="space-y-5 rounded-lg border border-border bg-card p-5 shadow-sm">
-      <div className="overflow-hidden rounded-md border border-border">
-        <TripDatesField start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} earliest={earliest} />
+    <div id="book" className="scroll-mt-24 space-y-5 rounded-lg border border-border bg-card p-5 shadow-sm">
+      {options.data?.prices.day && (
+        <p className="text-sm text-muted-foreground">
+          <span className="text-2xl font-bold text-foreground">{options.data.prices.day.display}</span> / day
+          {options.data.prices.week ? ` · ${options.data.prices.week.display} / week` : ''}
+        </p>
+      )}
+      <div className="rounded-md border border-border">
+        <TripDatesField dateOnly start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} earliest={earliest} blocked={blocked} />
       </div>
+      {blocked.size > 0 && <p className="-mt-3 text-xs text-muted-foreground">Crossed-out days are already booked.</p>}
+
+      {options.data?.delivery && (
+        <section aria-labelledby="wb-delivery" className="space-y-2">
+          <h3 id="wb-delivery" className="text-sm font-semibold">Pickup or delivery</h3>
+          <div role="radiogroup" className="grid grid-cols-2 gap-2 text-sm">
+            {([[false, 'Pick up'], [true, 'Deliver to me']] as const).map(([value, label]) => (
+              <label key={label} className={cn('flex cursor-pointer items-center gap-2 rounded-md border p-2.5', deliver === value ? 'border-primary bg-primary/5' : 'border-border')}>
+                <input type="radio" name="wb-delivery" checked={deliver === value} onChange={() => setDeliver(value)} />
+                {value ? <Truck className="h-4 w-4" /> : null}
+                {label}
+              </label>
+            ))}
+          </div>
+          {deliver && (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (addressReady(address)) setDeliveryTo({ ...address });
+              }}
+            >
+              <Input aria-label="Street address" placeholder="Street address" autoComplete="address-line1" value={address.line_1} maxLength={120} onChange={(e) => setAddress((a) => ({ ...a, line_1: e.target.value }))} />
+              <Input aria-label="Apartment, suite (optional)" placeholder="Apt, suite (optional)" autoComplete="address-line2" value={address.line_2} maxLength={120} onChange={(e) => setAddress((a) => ({ ...a, line_2: e.target.value }))} />
+              <div className="grid grid-cols-[1fr_4.5rem_6rem] gap-2">
+                <Input aria-label="City" placeholder="City" autoComplete="address-level2" value={address.city} maxLength={80} onChange={(e) => setAddress((a) => ({ ...a, city: e.target.value }))} />
+                <Input aria-label="State" placeholder="TX" autoComplete="address-level1" value={address.state} maxLength={2} onChange={(e) => setAddress((a) => ({ ...a, state: e.target.value }))} />
+                <Input aria-label="ZIP code" placeholder="ZIP" inputMode="numeric" autoComplete="postal-code" value={address.zip} maxLength={5} onChange={(e) => setAddress((a) => ({ ...a, zip: e.target.value.replace(/\D/g, '') }))} />
+              </div>
+              <Button type="submit" variant="outline" className="w-full" disabled={!addressReady(address)}>
+                {deliveryTo ? 'Update delivery price' : 'Get delivery price'}
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                {options.data.delivery.tiers.map((t) => `${t.perUnit.value ? `${t.perUnit.display}/${options.data!.delivery!.unit}` : 'free'}${t.upTo ? ` up to ${t.upTo} ${options.data!.delivery!.unit}s` : ' after that'}`).join(' · ')}
+              </p>
+            </form>
+          )}
+        </section>
+      )}
 
       <section aria-labelledby="wb-protection">
         <h3 id="wb-protection" className="mb-2 text-sm font-semibold">Protection</h3>
@@ -123,7 +184,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
                     <span>{o.name}</span>
                     <span>{o.pricePerDay.value ? `${o.pricePerDay.display}/day` : 'Included'}</span>
                   </span>
-                  {o.deductible.value > 0 && <span className="block text-muted-foreground">Deductible {o.deductible.display}</span>}
+                  <span className="block text-muted-foreground">{o.deductible.value > 0 ? `Deductible ${o.deductible.display}` : 'No deductible'}</span>
                   {o.features.length > 0 && (
                     <span className="mt-1 block text-xs text-muted-foreground">{o.features.map((f) => f.category).join(' · ')}</span>
                   )}

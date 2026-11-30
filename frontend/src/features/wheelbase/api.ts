@@ -28,6 +28,28 @@ export interface WbAddon {
   maxQuantity: number;
 }
 
+export interface WbDeliveryAddress {
+  line_1: string;
+  line_2?: string;
+  city: string;
+  state: string;
+  zip: string;
+}
+
+/** Everything Wheelbase offers on one car, for the car page and its booking box. */
+export interface WbCarOptions {
+  insurance: WbInsuranceOption[];
+  addons: WbAddon[];
+  delivery: { unit: string; included: number; includedPeriod: string; tiers: { upTo: number | null; perUnit: WbMoney; minimumFee: WbMoney }[] } | null;
+  prices: { day: WbMoney | null; week: WbMoney | null; month: WbMoney | null };
+  securityDeposit: WbMoney | null;
+  instantBook: boolean;
+  rating: number | null;
+  reviewsCount: number;
+  pickup: { name: string; city: string; state: string; hours: Record<string, { closed: boolean; open: string | null; close: string | null }> | null } | null;
+  unavailable: { start: string; end: string }[];
+}
+
 export interface WbQuote {
   dates: { start_date: string; end_date: string; duration_nights: number };
   line_items: { type: string; name: string; quantity: number; amount: WbMoney; required: boolean }[];
@@ -59,12 +81,16 @@ export interface TripChoice {
   insuranceOptionId?: string;
   addons?: { id: number; quantity: number }[];
   discountCode?: string;
+  acceptedTermsVersion?: string;
+  delivery?: { address: WbDeliveryAddress; comment?: string };
 }
 
 export const wheelbaseApi = {
-  options: (vehicleId: string) => api.get<{ insurance: WbInsuranceOption[]; addons: WbAddon[] }>(`/wheelbase/vehicles/${encodeURIComponent(vehicleId)}/options`, undefined, false),
+  options: (vehicleId: string) => api.get<WbCarOptions>(`/wheelbase/vehicles/${encodeURIComponent(vehicleId)}/options`, undefined, false),
   quote: (body: TripChoice) => api.post<WbQuote>('/wheelbase/quote', body, { auth: false }),
   book: (body: TripChoice) => api.post<{ reservationId: string; checkoutUrl: string | null }>('/wheelbase/bookings', body),
   mine: () => api.get<WbTrip[]>('/wheelbase/bookings/mine'),
+  documents: (id: string) => api.get<{ type: string; label: string; url: string }[]>(`/wheelbase/bookings/${encodeURIComponent(id)}/documents`),
+  cancel: (id: string, reason?: string) => api.post<{ state: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {}),
   payLink: (id: string) => api.post<{ checkoutUrl: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/pay-link`),
 };

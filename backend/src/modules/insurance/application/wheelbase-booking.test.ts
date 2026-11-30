@@ -10,6 +10,9 @@ const api = {
   createBooking: jest.fn(),
   checkoutLink: jest.fn(),
   transition: jest.fn(),
+  listing: jest.fn(),
+  locations: jest.fn(),
+  documents: jest.fn(),
 };
 let configured = true;
 jest.mock('../infrastructure/wheelbase-api.client', () => {
@@ -236,6 +239,59 @@ describe('booking on CrossCubes', () => {
     await wheelbaseBookingService.book(guestId, trip);
     await expect(wheelbaseBookingService.payLink('someone-else', '17000001')).rejects.toThrow('not found');
     expect(await wheelbaseBookingService.payLink(guestId, '17000001')).toEqual({ checkoutUrl: 'https://checkout.wheelbasepro.com/link/abc' });
+  });
+});
+
+describe('what Wheelbase offers on a car', () => {
+  it('brings protection, extras, delivery, prices, pickup place and taken days into one answer', async () => {
+    api.insuranceOptions.mockResolvedValue([
+      { id: 'b2', name: 'Auto Basic', tier: 2, is_default: false, description: '', disclaimer: '', price_per_day: money(4382), deductible: money(250000), features: [] },
+      { id: 'b0', name: 'Roamly Rental Shield', tier: 0, is_default: false, description: '', disclaimer: '', price_per_day: money(1050), deductible: money(0), features: [] },
+    ]);
+    api.addons.mockResolvedValue([]);
+    api.listing.mockResolvedValue({
+      id: 504956, instant_book: null, rating: null, reviews_count: null, security_deposit: null,
+      prices: { day: money(8000), week: money(56000), month: money(224000) },
+      location: { id: 12000, name: 'Main Location', city: 'Irving', state: 'TX' },
+      delivery: { available: true, unit: 'mile', included: 0, included_period: 'trip', tiers: [{ up_to: 5, per_unit: money(0), minimum_fee: money(0) }] },
+    });
+    api.availability.mockResolvedValue({ unavailable: [{ start_date: '2026-12-20', end_date: '2026-12-22' }] });
+    api.locations.mockRejectedValue(new WheelbaseApiError(503, 'down'));
+
+    const o = await wheelbaseBookingService.options('car-1');
+    expect(o.insurance.map((i) => i.name)).toEqual(['Roamly Rental Shield', 'Auto Basic']);
+    expect(o).toMatchObject({
+      delivery: { unit: 'mile', tiers: [{ upTo: 5 }] },
+      prices: { week: { display: '$560.00' } },
+      securityDeposit: null,
+      instantBook: false,
+      pickup: { name: 'Main Location', city: 'Irving', hours: null },
+      unavailable: [{ start: '2026-12-20', end: '2026-12-22' }],
+    });
+  });
+
+  it('sends a delivery address to Wheelbase so it prices the fee, and books with it', async () => {
+    const delivery = { address: { line_1: '1 Main St', city: 'Dallas', state: 'TX', zip: '75201' } };
+    api.quote.mockResolvedValue({});
+    await wheelbaseBookingService.quote({ ...trip, delivery });
+    expect(api.quote).toHaveBeenCalledWith(expect.objectContaining({ delivery: { address: { ...delivery.address, country: 'US' } } }));
+    await wheelbaseBookingService.book(guestId, { ...trip, delivery });
+    expect(api.createBooking.mock.calls[0][0]).toMatchObject({ delivery: { address: { zip: '75201', country: 'US' } } });
+  });
+});
+
+describe('the guest’s own booking', () => {
+  it('shows only their own papers, and lets only them cancel', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    api.documents.mockResolvedValue({ generated: [{ type: 'receipt', url: 'https://x/r.pdf' }, { type: 'claims_form', url: 'https://x/c.pdf' }, { type: 'contract', url: 'javascript:alert(1)' }] });
+    expect(await wheelbaseBookingService.documents(guestId, '17000001')).toEqual([{ type: 'receipt', label: 'Receipt', url: 'https://x/r.pdf' }]);
+    await expect(wheelbaseBookingService.documents('someone-else', '17000001')).rejects.toThrow('not found');
+
+    await expect(wheelbaseBookingService.cancelMine('someone-else', '17000001')).rejects.toThrow('not found');
+    api.transition.mockResolvedValue(booking({ status: 'renter_withdrew' }));
+    api.getBooking.mockResolvedValue(booking({ status: 'renter_withdrew', updated_at: '2026-12-01T18:00:00Z' }));
+    expect(await wheelbaseBookingService.cancelMine(guestId, '17000001')).toMatchObject({ state: 'cancelled' });
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'cancel', { notify: true });
   });
 });
 

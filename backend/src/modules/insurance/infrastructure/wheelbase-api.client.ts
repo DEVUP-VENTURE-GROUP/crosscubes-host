@@ -88,6 +88,29 @@ export interface WbAddon {
   max_quantity: number;
 }
 
+export interface WbListing {
+  id: number;
+  instant_book: boolean | null;
+  rating: number | null;
+  reviews_count: number | null;
+  security_deposit: Money | null;
+  prices?: { day?: Money; week?: Money; month?: Money };
+  location?: { id: number | null; name: string; city: string; state: string };
+  delivery?: { available: boolean; unit: string; included: number; included_period: string; tiers: { up_to: number | null; per_unit: Money; minimum_fee: Money }[] };
+}
+
+export interface WbLocation {
+  id: number;
+  name: string;
+  address: { city: string; state: string };
+  hours?: { pickup?: Record<string, { closed: boolean; open: string | null; close: string | null }> };
+}
+
+export interface WbDelivery {
+  address: { line_1: string; line_2?: string; city: string; state: string; zip: string; country?: string };
+  comment?: string;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -219,11 +242,14 @@ export const wheelbaseApi = {
     call<{ unavailable: { start_date: string; end_date: string }[] }>('GET', `/v1/listings/${listingId}/availability`, { query: { from, to } }),
   insuranceOptions: async (listingId: number) => (await call<{ data: WbInsuranceOption[] }>('GET', `/v1/listings/${listingId}/insurance-options`)).data,
   addons: async (listingId: number) => (await call<{ data: WbAddon[] }>('GET', `/v1/listings/${listingId}/addons`)).data,
-  quote: (body: { listing_id: number; start_date: string; end_date: string; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string }) =>
+  listing: (listingId: number) => call<WbListing>('GET', `/v1/listings/${listingId}`),
+  locations: async () => (await call<{ data: WbLocation[] }>('GET', '/v1/locations')).data,
+  documents: (bookingId: number) => call<{ generated: { type: string; url: string }[] }>('GET', `/v1/bookings/${bookingId}/documents`),
+  quote: (body: { listing_id: number; start_date: string; end_date: string; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string; delivery?: WbDelivery }) =>
     call<WbQuote>('POST', '/v1/quotes', { body }),
   upsertCustomer: (body: { first_name: string; last_name: string; email: string; phone?: string; birthdate?: string }) => call<WbCustomer>('POST', '/v1/customers', { body }),
   createBooking: (
-    body: { listing_id: number; start_date: string; end_date: string; customer_id: number; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string },
+    body: { listing_id: number; start_date: string; end_date: string; customer_id: number; insurance_option_id?: string; addons?: { id: number; quantity: number }[]; discount_code?: string; delivery?: WbDelivery },
     idempotencyKey: string,
   ) => call<WbBooking>('POST', '/v1/bookings', { body, idempotencyKey }),
   checkoutLink: (bookingId: number, type: 'booking' | 'payment') => call<{ type: string; url: string; expires_at: string }>('POST', `/v1/bookings/${bookingId}/links`, { body: { type } }),
