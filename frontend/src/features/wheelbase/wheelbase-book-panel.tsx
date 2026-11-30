@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ShieldCheck, Lock, Truck } from 'lucide-react';
+import { ShieldCheck, Lock, Truck, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -62,10 +62,6 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
 
   const options = useQuery({ queryKey: ['wb-options', vehicleId], queryFn: () => wheelbaseApi.options(vehicleId), staleTime: 10 * 60_000 });
   const blocked = useMemo(() => takenDays(options.data?.unavailable ?? []), [options.data]);
-  useEffect(() => {
-    if (insuranceId || !options.data?.insurance.length) return;
-    setInsuranceId((options.data.insurance.find((o) => o.isDefault) ?? options.data.insurance[0]).id);
-  }, [options.data, insuranceId]);
 
   const choice: TripChoice = {
     vehicleId,
@@ -77,7 +73,9 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     ...(deliver && deliveryTo ? { delivery: { address: { ...deliveryTo, line_2: deliveryTo.line_2 || undefined, state: deliveryTo.state.toUpperCase() } } } : {}),
     ...(terms?.termsVersion ? { acceptedTermsVersion: terms.termsVersion } : {}),
   };
-  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading && (!deliver || !!deliveryTo);
+  const hasPlans = !!options.data?.insurance.length;
+  // The guest chooses their own protection; nothing is priced until they have.
+  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading && (!deliver || !!deliveryTo) && (!hasPlans || !!insuranceId);
   const quote = useQuery({
     queryKey: ['wb-quote', { ...choice, acceptedTermsVersion: undefined }],
     queryFn: () => wheelbaseApi.quote(choice),
@@ -169,7 +167,8 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
       )}
 
       <section aria-labelledby="wb-protection">
-        <h3 id="wb-protection" className="mb-2 text-sm font-semibold">Protection</h3>
+        <h3 id="wb-protection" className="text-sm font-semibold">Choose your protection</h3>
+        <p className="mb-2 text-xs text-muted-foreground">Every trip is insured through Wheelbase. Pick the plan that suits you.</p>
         {options.isLoading ? (
           <Skeleton className="h-20 w-full" />
         ) : options.isError ? (
@@ -186,7 +185,12 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
                   </span>
                   <span className="block text-muted-foreground">{o.deductible.value > 0 ? `Deductible ${o.deductible.display}` : 'No deductible'}</span>
                   {o.features.length > 0 && (
-                    <span className="mt-1 block text-xs text-muted-foreground">{o.features.map((f) => f.category).join(' · ')}</span>
+                    <ul className="mt-1.5 space-y-0.5 text-xs text-muted-foreground">
+                      {o.features.filter((f) => f.category !== 'Deductible').map((f) => {
+                        const detail = f.items.map((i) => i.name).filter(Boolean).join(', ');
+                        return <li key={f.category} className="flex gap-1.5"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" />{f.category}{detail ? `: ${detail}` : ''}</li>;
+                      })}
+                    </ul>
                   )}
                 </span>
               </label>
@@ -229,7 +233,9 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
 
       <section aria-live="polite" className="space-y-1.5 text-sm">
         {!ready ? (
-          <p className="text-muted-foreground">Choose your dates to see the full price.</p>
+          <p className="text-muted-foreground">
+            {!(DAY.test(choice.start) && DAY.test(choice.end)) ? 'Choose your dates to see the full price.' : hasPlans && !insuranceId ? 'Choose a protection plan to see the full price.' : deliver && !deliveryTo ? 'Add the delivery address to see the full price.' : 'Choose your dates to see the full price.'}
+          </p>
         ) : quote.isLoading ? (
           <Skeleton className="h-28 w-full" />
         ) : quote.isError ? (

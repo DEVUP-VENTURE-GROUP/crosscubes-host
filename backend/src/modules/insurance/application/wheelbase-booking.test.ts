@@ -295,8 +295,11 @@ describe('pickup hours', () => {
 describe('the guest’s own booking', () => {
   it('shows only their own papers, and lets only them cancel', async () => {
     await wheelbaseBookingService.book(guestId, trip);
-    api.documents.mockResolvedValue({ generated: [{ type: 'receipt', url: 'https://x/r.pdf' }, { type: 'claims_form', url: 'https://x/c.pdf' }, { type: 'contract', url: 'javascript:alert(1)' }] });
-    expect(await wheelbaseBookingService.documents(guestId, '17000001')).toEqual([{ type: 'receipt', label: 'Receipt', url: 'https://x/r.pdf' }]);
+    api.documents.mockResolvedValue({ generated: [{ type: 'receipt', url: 'https://x/r.pdf' }, { type: 'claims_form', url: 'https://x/c.pdf' }, { type: 'esign_receipt', url: 'https://x/e.pdf' }, { type: 'contract', url: 'javascript:alert(1)' }] });
+    expect(await wheelbaseBookingService.documents(guestId, '17000001')).toEqual([
+      { type: 'receipt', label: 'Receipt', url: 'https://x/r.pdf' },
+      { type: 'claims_form', label: 'Damage claim form', url: 'https://x/c.pdf' },
+    ]);
     await expect(wheelbaseBookingService.documents('someone-else', '17000001')).rejects.toThrow('not found');
 
     await expect(wheelbaseBookingService.cancelMine('someone-else', '17000001')).rejects.toThrow('not found');

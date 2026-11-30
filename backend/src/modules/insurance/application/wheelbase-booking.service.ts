@@ -198,6 +198,9 @@ const GUEST_DOCS = new Map([
   ['insurance_binder', 'Insurance certificate'],
   ['protection_packages', 'Protection details'],
   ['pre_arrival_checklist', 'Before pickup checklist'],
+  ['departure_form', 'Pickup condition form'],
+  ['return_form', 'Return condition form'],
+  ['claims_form', 'Damage claim form'],
 ]);
 
 function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>) {
