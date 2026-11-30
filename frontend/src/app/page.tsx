@@ -26,52 +26,52 @@ const STEPS = [
   },
   {
     icon: KeyRound,
-    title: 'Book in seconds',
-    body: 'Reserve instantly with Instant Book. No back-and-forth, no waiting on anyone to approve.',
+    title: 'Book in minutes',
+    body: 'Pick your dates and protection, see the full price, and finish on our secure insurance partner’s checkout.',
   },
   {
     icon: Route,
     title: 'Hit the road',
-    body: 'Pick it up or have our team deliver it - your door, hotel, or terminal. Keys in hand, on time.',
+    body: 'Pick it up from the car’s location, or have it delivered to your address where the car offers delivery.',
   },
 ];
 
 const RESERVATION_FLOW = [
   { icon: Search,     label: 'Choose',    body: 'The exact vehicle - real photos, real plate. Not a class or a placeholder.' },
-  { icon: UserCheck,  label: 'Verify',    body: 'Identity checked in the flow. No separate office visit required.' },
-  { icon: FileCheck2, label: 'Documents', body: 'Licence on file before pickup, not at the curb when it is too late.' },
-  { icon: Lock,       label: 'Hold',      body: 'Card authorised, not charged. The vehicle is locked to you.' },
-  { icon: CreditCard, label: 'Capture',   body: 'Charged only once the reservation is confirmed and the trip is set.' },
+  { icon: ShieldCheck, label: 'Protect',  body: 'Choose your protection plan and see exactly what it covers before you book.' },
+  { icon: UserCheck,  label: 'Verify',    body: 'Your driver’s licence is checked at checkout. No office visit.' },
+  { icon: CreditCard, label: 'Pay',       body: 'Pay securely through Wheelbase, our booking and insurance partner.' },
+  { icon: FileCheck2, label: 'Documents', body: 'Receipt, rental agreement and insurance certificate in My bookings.' },
 ] as const;
 
 const RESERVATION_TRUST = [
   { icon: CarFront,      label: 'Exact vehicle, not a class' },
   { icon: Ban,           label: 'No double bookings' },
-  { icon: UserCheck,     label: 'Verified in the flow' },
-  { icon: Lock,          label: 'Held, then charged' },
+  { icon: UserCheck,     label: 'Licence checked at checkout' },
+  { icon: ShieldCheck,   label: 'Insured on every trip' },
   { icon: ClipboardList, label: 'Everything on the reservation' },
 ] as const;
 
 const WHY_ITEMS = [
   {
     icon: MapPin,
-    title: 'Delivered where you land',
-    body: 'Every city sets its own delivery spots: the airport terminal, your hotel or your office. No shuttle, no satellite lot.',
+    title: 'Delivery to your door',
+    body: 'Many cars can be delivered to your address. The delivery fee is priced live when you enter it.',
   },
   {
     icon: ShieldCheck,
     title: 'Every car is managed by us',
-    body: 'Not a marketplace. Every vehicle is owned by CrossCubes or our Asset Partners, and insured and maintained by CrossCubes.',
+    body: 'Not a marketplace. Every vehicle is owned by CrossCubes or our Asset Partners and maintained by our team, and every trip is insured through Wheelbase.',
   },
   {
     icon: Zap,
-    title: 'Instant Book, always',
-    body: 'Confirm in seconds. No host approval, no waiting. The reservation is live the moment you pay.',
+    title: 'The full price, up front',
+    body: 'Rent, protection, delivery, tax and deposit are all shown before you book. No surprises at the counter.',
   },
   {
     icon: BadgeCheck,
-    title: 'Up to $0 deductible',
-    body: 'Choose a protection plan at checkout. Our Premier plan covers you completely - zero out-of-pocket.',
+    title: 'Protection you choose',
+    body: 'Pick the plan that suits you, from state-minimum liability to lower deductibles, and see what each one covers.',
   },
 ] as const;
 
@@ -252,8 +252,8 @@ export default function HomePage() {
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-3 sm:gap-10">
             {[
               { icon: ShieldCheck, stat: 'Professionally Maintained', label: 'Every vehicle is owned, serviced, and detailed by our team before every trip.' },
-              { icon: BadgeCheck,  stat: 'Up to $0 Deductible',       label: 'Choose a protection plan at checkout. Our Premier plan leaves nothing to pay.' },
-              { icon: Zap,         stat: 'Instant Book',              label: 'Confirmed the moment you pay. No host approval required.' },
+              { icon: BadgeCheck,  stat: 'Insured Every Trip',        label: 'Choose your protection plan when you book; every trip is insured through Wheelbase.' },
+              { icon: Zap,         stat: 'Full Price Up Front',       label: 'Rent, protection, delivery, tax and deposit shown before you book.' },
             ].map((t) => (
               <div key={t.stat} className="flex items-start gap-4">
                 <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">

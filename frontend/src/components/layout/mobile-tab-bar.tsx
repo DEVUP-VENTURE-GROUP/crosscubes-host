@@ -2,13 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Heart, Search, CarFront, User, MessageSquare } from 'lucide-react';
+import { Heart, Search, CarFront, User, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { Logo } from '@/components/layout/logo';
 import { useAuthStore } from '@/features/auth/store';
 import { useMyBookings } from '@/features/bookings/hooks';
 import { useFavoriteIds } from '@/features/favorites/hooks';
-import { useUnreadMessages } from '@/features/messaging/hooks';
 
 /**
  * The GUEST phone navigation bar (host mode has its own - HostMobileTabBar).
@@ -33,7 +32,6 @@ export function MobileTabBar() {
 
   const bookings = useMyBookings('guest');
   const favourites = useFavoriteIds();
-  const unread = useUnreadMessages(!!user).data?.count ?? 0;
 
   const list = user ? (bookings.data ?? []) : [];
   const hasLive = list.some((b) => LIVE.has(b.status));
@@ -78,7 +76,7 @@ export function MobileTabBar() {
           <Tab href="/search" label="Search" on={isOn('/search')} icon={<Search />} />
           <Tab href="/wishlist" label="Saved" on={isOn('/wishlist')} icon={<Heart />} count={saved} />
           <Tab href="/bookings" label="Trips" on={isOn('/bookings')} icon={<CarFront />} count={upcoming} live={hasLive} />
-          <Tab href="/messages" label="Inbox" on={isOn('/messages')} icon={<MessageSquare />} count={unread} />
+          <Tab href="/support" label="Help" on={isOn('/support')} icon={<LifeBuoy />} />
           <Tab
             href={user ? '/account' : '/login'}
             label={user ? 'Account' : 'Sign in'}

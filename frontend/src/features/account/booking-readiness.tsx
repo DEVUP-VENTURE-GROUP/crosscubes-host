@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Circle, Mail, Phone, IdCard, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Circle, Mail, Phone, ShieldAlert } from 'lucide-react';
 import { eligibilityApi } from './eligibility-api';
 import { ApiError } from '@/lib/api/types';
 import { Button } from '@/components/ui/button';
@@ -60,34 +59,27 @@ export function BookingReadiness({ className, hideWhenReady = true }: { classNam
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['eligibility'], queryFn: () => eligibilityApi.get(), retry: false, refetchOnMount: 'always' });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['eligibility'] }); qc.invalidateQueries({ queryKey: ['booking'] }); qc.invalidateQueries({ queryKey: ['bookings'] }); };
-  if (!q.data || (hideWhenReady && q.data.eligible)) return null;
+  if (!q.data) return null;
 
   const b = q.data.blockers;
   const steps: { key: string; done: boolean; body: React.ReactNode }[] = [
     { key: 'email', done: !b.includes('email_unverified'), body: <ContactStep channel="email" onDone={refresh} /> },
     { key: 'phone', done: !b.includes('phone_unverified'), body: <ContactStep channel="phone" onDone={refresh} /> },
-    {
-      key: 'identity',
-      done: !b.some((x) => x.startsWith('identity_') || x === 'licence_expired'),
-      body: (
-        <div className="space-y-2">
-          <p className="flex items-center gap-2 text-sm font-semibold"><IdCard className="h-4 w-4 text-primary" /> Verify your licence and identity</p>
-          <Link href="/account/verify-identity"><Button size="sm">{b.includes('identity_pending') ? 'Check status' : 'Verify now'}</Button></Link>
-        </div>
-      ),
-    },
   ];
   const other = q.data.messages.filter((_, i) => !['email_unverified', 'phone_unverified'].includes(b[i]) && !b[i].startsWith('identity_') && b[i] !== 'licence_expired');
+  // Licence and identity are checked by Wheelbase at checkout, so only contact steps and account problems are ours to show.
+  const open = steps.some((s) => !s.done) || other.length > 0;
+  if (hideWhenReady && !open) return null;
 
   return (
     <section className={cn('rounded-lg border border-warning/40 bg-warning/5 p-5', className)}>
-      <p className="font-bold">{q.data.eligible ? 'You are ready to drive' : 'Finish these to get your car'}</p>
-      <p className="mt-0.5 text-sm text-muted-foreground">Your trip is held while you do. Each step takes under a minute.</p>
+      <p className="font-bold">{open ? 'Finish these to book' : 'You are ready to book'}</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">Each step takes under a minute.</p>
       <ol className="mt-4 space-y-4">
         {steps.map((s) => (
           <li key={s.key} className="flex gap-3">
             {s.done ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" /> : <Circle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />}
-            <div className={cn('min-w-0 flex-1', s.done && 'opacity-60')}>{s.done ? <p className="text-sm font-medium line-through">{s.key === 'identity' ? 'Identity verified' : s.key === 'email' ? 'Email confirmed' : 'Mobile number confirmed'}</p> : s.body}</div>
+            <div className={cn('min-w-0 flex-1', s.done && 'opacity-60')}>{s.done ? <p className="text-sm font-medium line-through">{s.key === 'email' ? 'Email confirmed' : 'Mobile number confirmed'}</p> : s.body}</div>
           </li>
         ))}
         {other.map((m) => (

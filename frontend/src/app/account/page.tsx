@@ -3,12 +3,11 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Phone, Trash2, ShieldCheck, Monitor, Star, BadgeCheck, KeyRound, CreditCard, Bell } from 'lucide-react';
+import { MapPin, Phone, Trash2, Monitor, Star, KeyRound, Bell } from 'lucide-react';
 import { AuthGuard } from '@/components/layout/auth-guard';
 import { formatDate } from '@/lib/utils/format';
 import { PageHeader } from '@/components/ui/page-header';
 import { accountApi } from '@/features/account/api';
-import { AddCard } from '@/features/payments/add-card';
 import { AvatarUpload } from '@/components/ui/avatar-upload';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,7 +26,6 @@ function Account() {
   const router = useRouter();
   const confirm = useConfirm();
   const me = useQuery({ queryKey: ['me'], queryFn: () => accountApi.me() });
-  const kyc = useQuery({ queryKey: ['kyc-status'], queryFn: () => accountApi.kycStatus() });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => accountApi.sessions() });
   const refreshMe = () => qc.invalidateQueries({ queryKey: ['me'] });
 
@@ -80,46 +78,22 @@ function Account() {
   const enableMfa = useMutation({ mutationFn: () => accountApi.mfaEnable(mfaToken), onSuccess: () => { setMfaSetup(null); setMfaToken(''); qc.invalidateQueries({ queryKey: ['mfa'] }); } });
   const disableMfa = useMutation({ mutationFn: () => accountApi.mfaDisable(mfaToken), onSuccess: () => { setMfaToken(''); qc.invalidateQueries({ queryKey: ['mfa'] }); } });
 
-  // Payment methods
-  const cards = useQuery({ queryKey: ['payment-methods'], queryFn: () => accountApi.paymentMethods() });
   const notify = useToast();
   const [enablingPush, setEnablingPush] = useState(false);
   const onEnablePush = async () => {
     setEnablingPush(true);
     try { await enablePush(notify); } finally { setEnablingPush(false); }
   };
-  const removeCard = useMutation({ mutationFn: (id: string) => accountApi.removePaymentMethod(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['payment-methods'] }) });
-  const defaultCard = useMutation({ mutationFn: (id: string) => accountApi.setDefaultPaymentMethod(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['payment-methods'] }) });
 
   if (me.isLoading || !me.data) return <Skeleton className="h-96 w-full" />;
 
-  const kycTone = kyc.data?.status === 'approved' ? 'success' : kyc.data?.status === 'rejected' ? 'destructive' : 'warning';
 
   return (
     <div className="mx-auto max-w-4xl space-y-10 sm:space-y-12 pb-24 px-4 sm:px-0">
       <PageHeader 
         title="Account Settings" 
-        description="Manage your profile, identity verification, and payment methods."
+        description="Manage your profile, contact details, security and notifications."
       />
-
-      {/* Identity verification */}
-      <section className="bg-muted/30 rounded-lg p-6 sm:p-8 border border-border/40">
-        <h2 className="flex items-center gap-2 text-xl font-bold mb-6"><ShieldCheck className="h-6 w-6 text-primary" /> Identity verification</h2>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div>
-            <Badge tone={kycTone} className="mb-2 uppercase tracking-widest text-xs">{kyc.data?.status ?? '…'}</Badge>
-            {kyc.data?.reason && <p className="mt-1 text-sm font-semibold text-destructive">{kyc.data.reason}</p>}
-            <p className="mt-1 text-base font-medium text-muted-foreground">Driver license + selfie verification for booking trust.</p>
-          </div>
-          {kyc.data?.status === 'pending' ? (
-            <Button size="lg" variant="outline" className="rounded-full w-full sm:w-auto font-bold" onClick={() => router.push('/account/verify-identity')}>View status</Button>
-          ) : kyc.data?.status !== 'approved' && (
-            <Button size="lg" className="rounded-full w-full sm:w-auto font-bold" onClick={() => router.push('/account/verify-identity')}>
-              <BadgeCheck className="h-5 w-5 mr-2" /> {kyc.data?.status === 'rejected' ? 'Retry verification' : 'Verify identity'}
-            </Button>
-          )}
-        </div>
-      </section>
 
       {/* Profile */}
       <section className="bg-muted/30 rounded-lg p-6 sm:p-8 border border-border/40">
@@ -259,28 +233,6 @@ function Account() {
       <BookingReadiness />
 
       <InstallAppCard />
-
-      {/* Payment methods */}
-      <section className="bg-muted/30 rounded-lg p-6 sm:p-8 border border-border/40">
-        <h2 className="flex items-center gap-2 text-xl font-bold mb-6"><CreditCard className="h-6 w-6 text-primary" /> Payment methods</h2>
-        <div className="space-y-4">
-          {cards.data?.map((c) => (
-            <div key={c._id} className="flex flex-col sm:flex-row sm:items-center justify-between rounded-lg bg-background p-5 gap-4 border border-border/40">
-              <div className="min-w-0">
-                <p className="text-base font-bold capitalize flex flex-wrap items-center gap-x-2 gap-y-1">{c.brand} •••• {c.last4} {c.isDefault && <Badge tone="success" className="ms-3 text-xs uppercase tracking-widest">Default</Badge>}</p>
-                <p className="mt-1 text-sm font-medium text-muted-foreground">Expires {c.expMonth}/{c.expYear}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {!c.isDefault && <Button size="sm" variant="outline" className="rounded-full font-semibold" onClick={() => defaultCard.mutate(c._id)}>Set default</Button>}
-                <Button size="icon" variant="ghost" className="text-destructive rounded-full hover:bg-destructive/10" onClick={async () => { const { ok } = await confirm({ title: `Remove card ending ${c.last4}?`, description: 'You will need to re-add it to pay with this card again.', confirmLabel: 'Remove card', tone: 'destructive' }); if (ok) removeCard.mutate(c._id); }}><Trash2 className="h-4 w-4" /></Button>
-              </div>
-            </div>
-          ))}
-          <div className="mt-6 border-t border-border/40 pt-6">
-            <AddCard onSaved={() => qc.invalidateQueries({ queryKey: ['payment-methods'] })} />
-          </div>
-        </div>
-      </section>
 
       {/* Security / devices */}
       <section className="bg-muted/30 rounded-lg p-6 sm:p-8 border border-border/40">

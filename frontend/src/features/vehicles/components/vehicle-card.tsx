@@ -5,7 +5,7 @@ import { WishlistButton } from '@/features/favorites/wishlist-button';
 import { CompareButton } from './compare-button';
 import type { Vehicle } from '../types';
 import { VehicleRating, FleetBadge } from './vehicle-rating';
-import { DailyPrice } from '@/features/subscriptions/member-ui';
+import { formatMoney } from '@/lib/utils/format';
 
 // `dense` fits three cards across a phone: below the sm breakpoint only the photo, name and price show.
 export function VehicleCard({ vehicle, className, dense = false }: { vehicle: Vehicle; className?: string; dense?: boolean }) {
@@ -77,7 +77,7 @@ export function VehicleCard({ vehicle, className, dense = false }: { vehicle: Ve
           )}
           <div className={cn("mt-auto flex items-center gap-2 border-t border-border/60 pt-3", dense && "max-sm:border-0 max-sm:pt-0")}>
             <div className="flex min-w-0 flex-1 items-baseline gap-1">
-              <DailyPrice amount={vehicle.pricing.dailyPrice} currency={vehicle.pricing.currency} className={cn("numeric text-xl font-bold text-foreground", dense && "max-sm:text-sm")} />
+              <span className={cn("numeric text-xl font-bold text-foreground", dense && "max-sm:text-sm")}>{formatMoney({ amount: vehicle.pricing.dailyPrice, currency: vehicle.pricing.currency })}</span>
               <span className={cn("text-label text-muted-foreground", dense && "max-sm:text-[10px]")}>/ day</span>
             </div>
             <CompareButton vehicleId={vehicle._id} className={cn(dense && "max-sm:hidden")} />

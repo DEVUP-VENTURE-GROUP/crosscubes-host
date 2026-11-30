@@ -3,7 +3,7 @@ import { config } from '@/lib/config';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.crosscubes.com';
 
-const PAGES = ['', '/search', '/about', '/asset-partners', '/insurance', '/membership', '/calculator', '/help', '/contact', '/terms', '/privacy', '/legal'];
+const PAGES = ['', '/search', '/about', '/asset-partners', '/insurance', '/calculator', '/help', '/contact', '/terms', '/privacy', '/legal'];
 
 export const revalidate = 3600;
 

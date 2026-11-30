@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Car, LogOut, User, LifeBuoy, Heart, ChevronDown, Search, BookOpen, MessageSquare } from 'lucide-react';
+  Car, LogOut, User, LifeBuoy, Heart, ChevronDown, Search, BookOpen } from 'lucide-react';
 import { useAuthStore } from '@/features/auth/store';
-import { useUnreadMessages } from '@/features/messaging/hooks';
 import { useLogout } from '@/features/auth/hooks';
 import { useIsAssetPartner } from '@/features/asset-partners/hooks';
 import { cn } from '@/lib/utils/cn';
@@ -40,19 +39,17 @@ export function UserMenu() {
 
   const name = user?.email?.split('@')[0] ?? 'Account';
   const initial = name.slice(0, 1).toUpperCase();
-  const unread = useUnreadMessages(!!user).data?.count ?? 0;
 
   // `inFooter` items are already in the phone tab bar, so the drawer hides them
   // on mobile to avoid showing everything twice. Desktop has no footer bar, so
   // there they stay visible.
   const items = [
     { href: '/bookings', label: 'My trips', icon: Car, inFooter: true },
-    { href: '/messages', label: 'Messages', icon: MessageSquare, inFooter: true },
     { href: '/wishlist', label: 'Saved cars', icon: Heart, inFooter: true },
     { href: '/saved-searches', label: 'Saved searches', icon: Search, inFooter: false },
     { href: '/account', label: 'Account', icon: User, inFooter: true },
     { href: '/help', label: 'Help centre', icon: BookOpen, inFooter: false },
-    { href: '/support', label: 'Support', icon: LifeBuoy, inFooter: false },
+    { href: '/support', label: 'Support', icon: LifeBuoy, inFooter: true },
   ];
 
   return (
@@ -61,7 +58,7 @@ export function UserMenu() {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={unread > 0 ? `Account - ${unread} unread messages` : 'Account'}
+        aria-label="Account"
         className={cn(
           'relative flex items-center gap-2 rounded-full border border-border bg-card py-1 ps-1 pe-2.5',
           ' transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -69,9 +66,6 @@ export function UserMenu() {
       >
         <span className="relative grid h-7 w-7 place-items-center rounded-full brand-gradient text-xs font-bold text-white">
           {initial}
-          {unread > 0 && (
-            <span className="absolute -end-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-primary" />
-          )}
         </span>
         <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
       </button>
@@ -100,11 +94,6 @@ export function UserMenu() {
                 )}
               >
                 <it.icon className="h-4 w-4 text-muted-foreground" /> {it.label}
-                {it.href === '/messages' && unread > 0 && (
-                  <span className="ms-auto grid h-5 min-w-[1.25rem] place-items-center rounded-full bg-primary px-1 text-xs font-bold text-primary-foreground">
-                    {unread > 9 ? '9+' : unread}
-                  </span>
-                )}
               </Link>
             ))}
           </div>

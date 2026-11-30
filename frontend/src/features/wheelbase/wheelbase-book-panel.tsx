@@ -201,6 +201,12 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
                     <span>{o.pricePerDay.value ? `${o.pricePerDay.display}/day` : 'Included'}</span>
                   </span>
                   <span className="block text-muted-foreground">{o.deductible.value > 0 ? `Deductible ${o.deductible.display}` : 'No deductible'}</span>
+                  {/roamly/i.test(o.name) && (
+                    // Wheelbase's checkout enforces this but the API does not say so, so guests are told before they choose it.
+                    <span className="mt-1.5 block rounded bg-warning/10 px-2 py-1 text-xs text-warning">
+                      For travellers: only if your home is more than 100 miles from pickup. Covers damage to the car, not liability, so you’ll need your own liability insurance.
+                    </span>
+                  )}
                   {o.features.length > 0 && (
                     <ul className="mt-1.5 space-y-0.5 text-xs text-muted-foreground">
                       {o.features.filter((f) => f.category !== 'Deductible').map((f) => {
@@ -282,6 +288,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
             {reserve && reserve.value > 0 && reserve.value < q.totals.total.value && (
               <p className="text-xs text-muted-foreground">{reserve.display} due now to hold the trip; the rest is charged before pickup.</p>
             )}
+            <p className="text-xs text-muted-foreground">Wheelbase may add required extras at checkout, such as roadside assistance. You’ll see the final total before you pay.</p>
             {(q.trip_details?.mileage_included || q.trip_details?.check_in_time) && (
               <p className="text-xs text-muted-foreground">
                 {[q.trip_details?.mileage_included ? `${q.trip_details.mileage_included} miles included` : '', q.trip_details?.check_in_time ? `pickup ${q.trip_details.check_in_time.display}` : '', q.trip_details?.check_out_time ? `return ${q.trip_details.check_out_time.display}` : '']
