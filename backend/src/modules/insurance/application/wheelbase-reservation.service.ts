@@ -157,6 +157,74 @@ export const wheelbaseReservationService = {
     return rows.length;
   },
 
+  /**
+   * HQ's analytics over every Wheelbase booking, in one aggregation: where each stands, booked value, paid and refunded,
+   * the share made on CrossCubes, each city's numbers, and new requests per day. Unfinished checkouts are kept apart.
+   */
+  async analytics(days = 14, now = new Date()) {
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const draft = { $and: [{ $eq: ['$state', 'pending'] }, { $regexMatch: { input: { $ifNull: ['$status', ''] }, regex: 'draft', options: 'i' } }] };
+    const booked = { $in: ['$state', ['active', 'completed']] };
+    const sum = (field: string, when: unknown = true) => ({ $sum: { $cond: [when, { $ifNull: [field, 0] }, 0] } });
+    const [r] = await WheelbaseReservationModel.aggregate<{
+      byState: { _id: string; count: number }[];
+      totals: { booked: number; gross: number; paid: number; refunded: number; onCrossCubes: number; requests: number }[];
+      byHub: { _id: string | null; bookings: number; booked: number; gross: number; waiting: number }[];
+      perDay: { _id: string; count: number }[];
+    }>([
+      { $addFields: { _draft: draft, _booked: booked } },
+      {
+        $facet: {
+          byState: [{ $group: { _id: { $cond: ['$_draft', 'checkout_open', '$state'] }, count: { $sum: 1 } } }],
+          totals: [
+            {
+              $group: {
+                _id: null,
+                booked: { $sum: { $cond: ['$_booked', 1, 0] } },
+                gross: sum('$money.totalCents', '$_booked'),
+                paid: sum('$money.paidCents'),
+                refunded: sum('$money.refundedCents'),
+                onCrossCubes: { $sum: { $cond: [{ $and: [{ $not: ['$_draft'] }, { $gt: ['$userId', null] }] }, 1, 0] } },
+                requests: { $sum: { $cond: ['$_draft', 0, 1] } },
+              },
+            },
+          ],
+          byHub: [
+            { $match: { _draft: false } },
+            {
+              $group: {
+                _id: '$hubId',
+                bookings: { $sum: 1 },
+                booked: { $sum: { $cond: ['$_booked', 1, 0] } },
+                gross: sum('$money.totalCents', '$_booked'),
+                waiting: { $sum: { $cond: [{ $eq: ['$state', 'pending'] }, 1, 0] } },
+              },
+            },
+          ],
+          perDay: [
+            { $addFields: { _at: { $ifNull: ['$sourceCreatedAt', '$createdAt'] } } },
+            { $match: { _draft: false, _at: { $gte: since } } },
+            { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$_at' } }, count: { $sum: 1 } } },
+          ],
+        },
+      },
+    ]).exec();
+    const hubs = new Map((await HubModel.find({ _id: { $in: r.byHub.map((h) => h._id).filter(Boolean) } }).select('name code').lean<{ _id: string; name: string; code: string }[]>()).map((h) => [h._id, h]));
+    const counts = new Map(r.perDay.map((d) => [d._id, d.count]));
+    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, onCrossCubes: 0, requests: 0 };
+    return {
+      byState: Object.fromEntries(r.byState.map((s) => [s._id, s.count])) as Partial<Record<'checkout_open' | WheelbaseReservationState, number>>,
+      totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, refundedCents: t.refunded, onCrossCubes: t.onCrossCubes },
+      byHub: r.byHub
+        .map((h) => ({ hubId: h._id, name: (h._id && hubs.get(h._id)?.name) || 'No city', bookings: h.bookings, booked: h.booked, grossCents: h.gross, waiting: h.waiting }))
+        .sort((a, b) => b.bookings - a.bookings),
+      perDay: Array.from({ length: days }, (_, i) => {
+        const day = new Date(now.getTime() - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+        return { day, count: counts.get(day) ?? 0 };
+      }),
+    };
+  },
+
   /** Trips that ended in [start, end) for a city: what its statement counts. */
   async completedTotals(hubId: string, start: Date, end: Date): Promise<{ trips: number; grossCents: number }> {
     const [row] = await WheelbaseReservationModel.aggregate<{ trips: number; gross: number }>([

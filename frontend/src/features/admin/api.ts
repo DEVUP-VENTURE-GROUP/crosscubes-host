@@ -490,7 +490,16 @@ export interface WheelbaseOverview {
   cars: WheelbaseCarRow[];
 }
 
+/** HQ analytics over every Wheelbase booking. */
+export interface WheelbaseAnalytics {
+  byState: Partial<Record<'checkout_open' | 'pending' | 'active' | 'completed' | 'cancelled', number>>;
+  totals: { requests: number; booked: number; grossCents: number; paidCents: number; refundedCents: number; onCrossCubes: number };
+  byHub: { hubId: string | null; name: string; bookings: number; booked: number; grossCents: number; waiting: number }[];
+  perDay: { day: string; count: number }[];
+}
+
 export const adminApi = {
+  wheelbaseAnalytics: () => api.get<WheelbaseAnalytics>('/admin/insurance/wheelbase/analytics'),
   nav: () => api.get<AdminNavItem[]>('/admin/nav'),
   metrics: () => api.get<AdminMetrics>('/admin/metrics'),
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { Users, BadgeCheck, Car, ShieldAlert, LifeBuoy, TrendingUp, Wallet } from 'lucide-react';
+import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -14,7 +14,7 @@ import { adminPath } from '@/lib/admin-path';
 
 export default function AdminDashboard() {
   const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['admin-metrics'], queryFn: () => adminApi.metrics(), refetchInterval: 30_000 });
-  const analytics = useQuery({ queryKey: ['admin-analytics'], queryFn: () => adminApi.analytics(14) });
+  const wb = useQuery({ queryKey: ['admin-wheelbase-analytics'], queryFn: () => adminApi.wheelbaseAnalytics(), refetchInterval: 60_000 });
 
   if (isError && !data) return <ErrorState message="We couldn’t load the platform numbers." retry={() => void refetch()} />;
   if (isLoading || !data)
@@ -34,8 +34,11 @@ export default function AdminDashboard() {
     );
 
   const cur = data.revenue.currency;
-  const queue =
-    data.hosts.pending + data.vehicles.pendingVerification + data.claims.open + data.tickets.open;
+  const w = wb.data;
+  const waiting = w?.byState.pending ?? 0;
+  const queue = data.hosts.pending + data.vehicles.pendingVerification + data.tickets.open + waiting;
+  const STATE_LABEL: Record<string, string> = { checkout_open: 'Checkout not finished', pending: 'Requested', active: 'Booked', completed: 'Completed', cancelled: 'Cancelled' };
+  const stateTotal = w ? Object.values(w.byState).reduce((a, b) => a + (b ?? 0), 0) : 0;
 
   return (
     <div className="space-y-8">
@@ -53,8 +56,8 @@ export default function AdminDashboard() {
       <section className="space-y-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Business</h2>
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <StatTile tone="primary" icon={<TrendingUp className="h-5 w-5" />} label="GMV" value={formatMoney({ amount: data.bookings.gmv, currency: cur })} sub={`${data.bookings.total} bookings`} href={adminPath('reports?tab=money')} />
-          <StatTile tone="primary" icon={<Wallet className="h-5 w-5" />} label="Platform revenue" value={formatMoney({ amount: data.revenue.platform, currency: cur })} sub="Fees and protection" href={adminPath('reports?tab=sources')} />
+          <StatTile tone="primary" icon={<TrendingUp className="h-5 w-5" />} label="Booked value" value={w ? formatMoney({ amount: w.totals.grossCents, currency: cur }) : '…'} sub={w ? `${w.totals.booked} booked trips · ${w.totals.requests} requests` : 'Wheelbase bookings'} href={adminPath('insurance')} />
+          <StatTile tone="primary" icon={<Wallet className="h-5 w-5" />} label="Paid through Wheelbase" value={w ? formatMoney({ amount: w.totals.paidCents, currency: cur }) : '…'} sub={w ? `${w.totals.onCrossCubes} of ${w.totals.requests} booked on CrossCubes` : ''} href={adminPath('insurance')} />
           <StatTile icon={<Users className="h-5 w-5" />} label="Users" value={data.users.total.toLocaleString()} href={adminPath('users')} sub={`+${data.users.newThisWeek} this week`} />
           <StatTile icon={<Car className="h-5 w-5" />} label="Vehicles listed" value={data.vehicles.listed.toLocaleString()} href={adminPath('vehicles')} sub={`${data.vehicles.pendingVerification} pending verification`} />
         </div>
@@ -66,7 +69,8 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatTile tone={data.hosts.pending ? 'warning' : 'default'} emphasis={data.hosts.pending > 0} icon={<BadgeCheck className="h-5 w-5" />} label="Hosts pending" value={data.hosts.pending} href={adminPath('hosts?status=pending')} />
           <StatTile tone={data.vehicles.pendingVerification ? 'warning' : 'default'} emphasis={data.vehicles.pendingVerification > 0} icon={<Car className="h-5 w-5" />} label="Vehicles to verify" value={data.vehicles.pendingVerification} href={adminPath('vehicles?verification=pending')} />
-          <StatTile tone={data.claims.open ? 'destructive' : 'default'} emphasis={data.claims.open > 0} icon={<ShieldAlert className="h-5 w-5" />} label="Open claims" value={data.claims.open} href={adminPath('claims')} />
+          <StatTile tone={waiting ? 'warning' : 'default'} emphasis={waiting > 0} icon={<Clock className="h-5 w-5" />} label="Requests waiting" value={waiting} sub="Answered by each city’s hub" href={adminPath('insurance')} />
+          <StatTile icon={<Undo2 className="h-5 w-5" />} label="Refunded" value={w ? formatMoney({ amount: w.totals.refundedCents, currency: cur }) : '…'} sub="By Wheelbase, per cancellation policy" href={adminPath('insurance')} />
           <StatTile tone={data.tickets.open ? 'destructive' : 'default'} emphasis={data.tickets.open > 0} icon={<LifeBuoy className="h-5 w-5" />} label="Open tickets" value={data.tickets.open} href={adminPath('support')} />
         </div>
       </section>
@@ -74,18 +78,18 @@ export default function AdminDashboard() {
       <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
         <Card className="min-w-0 lg:col-span-2">
           <CardHeader>
-            <CardTitle>Bookings per day, last 14 days</CardTitle>
+            <CardTitle>Booking requests per day, last 14 days</CardTitle>
           </CardHeader>
           <CardContent>
-            {analytics.isLoading ? (
+            {wb.isLoading ? (
               <Skeleton className="h-[180px] w-full" />
-            ) : analytics.isError ? (
-              <ErrorState message="We couldn’t load bookings per day." retry={() => void analytics.refetch()} />
+            ) : wb.isError ? (
+              <ErrorState message="We couldn’t load the Wheelbase bookings." retry={() => void wb.refetch()} />
             ) : (
               <BarChart
-                data={(analytics.data?.series ?? []).map((d) => ({ label: String(Number(d.day.slice(8))), value: d.bookings }))}
+                data={(w?.perDay ?? []).map((d) => ({ label: String(Number(d.day.slice(8))), value: d.count }))}
                 height={180}
-                format={(v) => `${v} booking${v === 1 ? '' : 's'}`}
+                format={(v) => `${v} request${v === 1 ? '' : 's'}`}
               />
             )}
           </CardContent>
@@ -96,28 +100,47 @@ export default function AdminDashboard() {
             <CardTitle>Where every booking stands</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {data.bookings.byStatus.length === 0 && (
-              <p className="text-sm text-muted-foreground">No bookings yet.</p>
-            )}
-            {[...data.bookings.byStatus]
-              .sort((a, b) => b.count - a.count)
-              .map((s) => {
-                const pct = data.bookings.total ? Math.round((s.count / data.bookings.total) * 100) : 0;
-                return (
-                  <div key={s.status} className="space-y-1">
+            {!w || stateTotal === 0 ? (
+              <p className="text-sm text-muted-foreground">No Wheelbase bookings yet.</p>
+            ) : (
+              Object.entries(w.byState)
+                .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
+                .map(([state, count]) => (
+                  <div key={state} className="space-y-1">
                     <div className="flex items-center justify-between text-sm">
-                      <span className="capitalize">{s.status.replace(/_/g, ' ')}</span>
-                      <span className="font-medium tabular-nums">{s.count}</span>
+                      <span>{STATE_LABEL[state] ?? state}</span>
+                      <span className="font-medium tabular-nums">{count}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
+                      <div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.round(((count ?? 0) / stateTotal) * 100)}%` }} />
                     </div>
                   </div>
-                );
-              })}
+                ))
+            )}
           </CardContent>
         </Card>
       </div>
+
+      {w && w.byHub.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>By city</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y divide-border text-sm">
+              {w.byHub.map((h) => (
+                <li key={h.hubId ?? 'none'} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <span className="font-medium">{h.name}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {h.bookings} requests · {h.booked} booked · {formatMoney({ amount: h.grossCents, currency: cur })}
+                    {h.waiting > 0 && <span className="ms-2 font-medium text-warning">{h.waiting} waiting</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

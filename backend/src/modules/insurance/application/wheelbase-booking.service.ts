@@ -42,6 +42,10 @@ export function refundedCents(payments: WbPaymentEntry[]): number {
 }
 
 const FULL_READ_MS = 24 * 3_600_000;
+// Opening My bookings or the hub list re-reads open bookings straight from Wheelbase, bounded so a page view stays cheap.
+const LIVE_MAX = 10;
+const LIVE_EVERY_MS = 60_000;
+const LIVE_CONCURRENCY = 2;
 // Finished trips older than this do not change, so reads between the daily full read skip them.
 const RECENT_DAYS = 60;
 const FULL_READ_PAGES = 200;
@@ -430,7 +434,42 @@ export const wheelbaseBookingService = {
   },
 
   /** The guest's own trips booked on CrossCubes, newest pickup first. */
+  /**
+   * Re-reads open bookings (requests, unfinished checkouts and confirmed trips) straight from Wheelbase, so a guest back
+   * from checkout or a hub answering a request sees the current state without waiting for the scheduled read.
+   */
+  async refreshOpen(filter: { userId?: string; hubId?: string }, now = new Date()): Promise<number> {
+    if (!wheelbaseApiConfigured() || (!filter.userId && !filter.hubId)) return 0;
+    const due = await WheelbaseReservationModel.find({
+      ...filter,
+      state: { $in: OPEN_STATES },
+      $or: [{ checkedAt: { $exists: false } }, { checkedAt: { $lt: new Date(now.getTime() - LIVE_EVERY_MS) } }],
+    })
+      .sort({ 'period.start': 1 })
+      .limit(LIVE_MAX)
+      .select('_id userId money')
+      .lean<Pick<WheelbaseReservationDoc, '_id' | 'userId' | 'money'>[]>();
+    await mapLimit(due, LIVE_CONCURRENCY, async (r) => {
+      try {
+        const b = await wheelbaseApi.getBooking(Number(r._id));
+        const { input, extra, valid } = fromApi(b);
+        if (valid) {
+          const paid = (extra.money?.paidCents ?? 0) > 0;
+          const refunded = paid ? await wheelbaseApi.payments(Number(r._id)).then(refundedCents).catch(() => r.money?.refundedCents) : 0;
+          const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+          await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
+        }
+      } catch (err) {
+        // A slow or failing Wheelbase never blocks the page; the scheduled read catches up.
+        logger.warn({ reservationId: r._id, err: (err as Error).message }, 'wheelbase live refresh failed');
+      }
+      await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { checkedAt: now } });
+    });
+    return due.length;
+  },
+
   async mine(userId: string) {
+    await this.refreshOpen({ userId });
     const rows = await WheelbaseReservationModel.find({ userId }).sort({ 'period.start': -1 }).limit(100).lean<WheelbaseReservationDoc[]>();
     const ids = [...new Set(rows.map((r) => r.vehicleId).filter((v): v is string => !!v))];
     const cars = new Map(

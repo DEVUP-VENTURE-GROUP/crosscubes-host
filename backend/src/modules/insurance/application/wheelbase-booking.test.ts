@@ -25,6 +25,7 @@ jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id:
 
 import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
 import { wheelbaseBookingService, pickupHours, refundedCents } from './wheelbase-booking.service';
+import { wheelbaseReservationService } from './wheelbase-reservation.service';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
 import { AvailabilityModel } from '../../availability/infrastructure/availability.model';
@@ -205,6 +206,53 @@ describe('reading at scale', () => {
       { id: 3, scheduled: true, type: 'refund', status: 'scheduled', amount: money(99) },
     ])).toBe(30);
     expect(refundedCents([])).toBe(0);
+  });
+});
+
+describe('HQ analytics', () => {
+  it('counts states, booked value, paid, refunded, share on CrossCubes, cities and requests per day, drafts apart', async () => {
+    const paid = (total: number, refunded = 0) => ({ total: money(total), total_paid: money(total), balance: money(0), ...(refunded ? {} : {}) });
+    api.listBookings.mockResolvedValue([
+      booking({ id: 1, status: 'imminent', payment: paid(22000) }),
+      booking({ id: 2, status: 'returned', payment: paid(22000) }),
+      booking({ id: 3, status: 'negotiating' }),
+      booking({ id: 4, status: 'draft' }),
+      booking({ id: 5, status: 'cancelled_renter', payment: paid(22000) }),
+    ]);
+    api.payments.mockImplementation(async (id: number) => (id === 5 ? [{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(22000) }] : []));
+    await wheelbaseBookingService.syncBookings(NOW);
+    await WheelbaseReservationModel.updateOne({ _id: '1' }, { $set: { userId: 'guest-1' } });
+
+    const a = await wheelbaseReservationService.analytics(14, NOW);
+    expect(a.byState).toEqual({ active: 1, completed: 1, pending: 1, checkout_open: 1, cancelled: 1 });
+    expect(a.totals).toEqual({ requests: 4, booked: 2, grossCents: 44000, paidCents: 66000, refundedCents: 22000, onCrossCubes: 1 });
+    expect(a.byHub).toEqual([{ hubId: 'hou', name: 'Houston', bookings: 4, booked: 2, grossCents: 44000, waiting: 1 }]);
+    expect(a.perDay).toHaveLength(14);
+    expect(a.perDay.at(-1)).toEqual({ day: '2026-12-01', count: 4 });
+  });
+});
+
+describe('live refresh when a guest or hub opens their list', () => {
+  it('re-reads open bookings from Wheelbase, at most once a minute, and leaves closed ones alone', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'draft' }), booking({ id: 2, status: 'cancelled_renter' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    await WheelbaseReservationModel.updateMany({}, { $set: { userId: guestId } });
+
+    api.getBooking.mockResolvedValue(booking({ id: 1, status: 'negotiating', updated_at: '2026-12-01T14:50:00Z' }));
+    expect(await wheelbaseBookingService.refreshOpen({ userId: guestId }, NOW)).toBe(1);
+    expect(api.getBooking).toHaveBeenCalledWith(1);
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ status: 'negotiating', userId: guestId });
+
+    expect(await wheelbaseBookingService.refreshOpen({ userId: guestId }, new Date(NOW.getTime() + 30_000))).toBe(0);
+    expect(await wheelbaseBookingService.refreshOpen({ userId: guestId }, new Date(NOW.getTime() + 90_000))).toBe(1);
+  });
+
+  it('keeps showing the stored booking when Wheelbase is down', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'imminent' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'down'));
+    expect(await wheelbaseBookingService.refreshOpen({ hubId: 'hou' }, NOW)).toBe(1);
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'active' });
   });
 });
 

@@ -84,6 +84,7 @@ router.get(
   '/hub/wheelbase-bookings',
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
+    await wheelbaseBookingService.refreshOpen({ hubId: req.principal!.hubId! });
     sendSuccess(res, await wheelbaseReservationService.list({ hubId: req.principal!.hubId!, limit: 200 }));
   }),
 );

@@ -8,6 +8,8 @@ import { Logo } from '@/components/layout/logo';
 import { useAuthStore } from '@/features/auth/store';
 import { useMyBookings } from '@/features/bookings/hooks';
 import { useFavoriteIds } from '@/features/favorites/hooks';
+import { useQuery } from '@tanstack/react-query';
+import { wheelbaseApi } from '@/features/wheelbase/api';
 
 /**
  * The GUEST phone navigation bar (host mode has its own - HostMobileTabBar).
@@ -32,10 +34,14 @@ export function MobileTabBar() {
 
   const bookings = useMyBookings('guest');
   const favourites = useFavoriteIds();
+  // Same query as My bookings, so the Wheelbase trips are read once.
+  const wbTrips = useQuery({ queryKey: ['wb-trips'], queryFn: wheelbaseApi.mine, enabled: !!user, staleTime: 30_000 });
+  const today = new Date().toISOString().slice(0, 10);
+  const wbOpen = user ? (wbTrips.data ?? []).filter((t) => !t.checkoutOpen && (t.state === 'active' || t.state === 'pending') && t.end >= today) : [];
 
   const list = user ? (bookings.data ?? []) : [];
-  const hasLive = list.some((b) => LIVE.has(b.status));
-  const upcoming = list.filter((b) => UPCOMING.has(b.status)).length;
+  const hasLive = list.some((b) => LIVE.has(b.status)) || wbOpen.some((t) => t.state === 'active' && t.start <= today);
+  const upcoming = list.filter((b) => UPCOMING.has(b.status)).length + wbOpen.length;
   const saved = user ? (favourites.data?.length ?? 0) : 0;
 
   /*

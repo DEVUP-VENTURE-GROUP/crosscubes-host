@@ -35,6 +35,8 @@ export interface WheelbaseReservationDoc {
   sourceCreatedAt?: Date;
   /** Where the row came from; older rows came through the retired Zapier feed. */
   source?: 'zapier' | 'api';
+  /** Last time this one booking was re-read from Wheelbase on demand. */
+  checkedAt?: Date;
   /** The CrossCubes Terms the guest accepted when booking here. */
   acceptedTerms?: { version: string; acceptedAt: Date; ip?: string };
   /** The CrossCubes guest, when the booking was made on CrossCubes. */
@@ -65,6 +67,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
     customerId: Number,
     listingName: String,
     acceptedTerms: { version: String, acceptedAt: Date, ip: String },
+    checkedAt: Date,
     money: {
       subtotalCents: Number,
       taxCents: Number,

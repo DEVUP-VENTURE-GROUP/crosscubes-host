@@ -31,6 +31,16 @@ router.get(
   }),
 );
 
+/** HQ analytics over every Wheelbase booking: states, money, share booked on CrossCubes, per city and per day. */
+router.get(
+  '/insurance/wheelbase/analytics',
+  authorize('admin:read'),
+  asyncHandler(async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseReservationService.analytics(14));
+  }),
+);
+
 /** Read Wheelbase now instead of waiting for the next scheduled check. */
 router.post(
   '/insurance/wheelbase/sync',
