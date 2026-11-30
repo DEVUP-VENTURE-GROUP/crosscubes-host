@@ -47,7 +47,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
   { slug: 'kyc', path: A('kyc'), apiPath: '/admin/kyc', label: 'ID Checks', group: 'People & cars', permission: 'kyc:review' },
   { slug: 'hosts', path: A('hosts'), apiPath: '/admin/hosts', label: 'City operators', group: 'People & cars', permission: 'admin:read' },
   { slug: 'vehicles', path: A('vehicles'), apiPath: '/admin/vehicles', label: 'Vehicles', group: 'People & cars', permission: 'admin:read' },
-  { slug: 'insurance', path: A('insurance'), apiPath: '/admin/insurance/wheelbase', label: 'Car Insurance', group: 'People & cars', permission: 'admin:read' },
+  { slug: 'insurance', path: A('insurance'), apiPath: '/admin/insurance/wheelbase', label: 'Wheelbase: cars & bookings', group: 'People & cars', permission: 'admin:read' },
   { slug: 'bookings', path: A('bookings'), apiPath: '/admin/bookings', label: 'Bookings', group: 'People & cars', permission: 'admin:read' },
 
   { slug: 'support', path: A('support'), apiPath: '/admin/tickets', label: 'Support Tickets', group: 'Help & safety', permission: 'ticket:manage' },
@@ -83,9 +83,12 @@ export const ADMIN_SECTIONS: AdminSection[] = [
   }
 }
 
+// Wheelbase now runs these (tax, prices, discounts, ID checks, claims, refunds) or they belong to the old card checkout; delete a slug to bring its section back.
+export const PAUSED_SECTIONS = new Set(['tax', 'coupons', 'surge', 'memberships', 'referrals', 'kyc', 'bookings', 'claims', 'refund-reviews', 'violations', 'reviews']);
+
 /** Sections the principal may access, given its permission set. */
 export function navForPermissions(permissions: string[]): AdminSection[] {
   const set = new Set(permissions);
   const allow = (p: string) => set.has('*') || set.has(p);
-  return ADMIN_SECTIONS.filter((s) => allow(s.permission));
+  return ADMIN_SECTIONS.filter((s) => !PAUSED_SECTIONS.has(s.slug) && allow(s.permission));
 }

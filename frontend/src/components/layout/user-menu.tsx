@@ -3,14 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Car, LogOut, Wallet, Gift, User, LifeBuoy, Heart, ChevronDown, Search, BookOpen, MessageSquare, FileWarning, Box } from 'lucide-react';
+  Car, LogOut, User, LifeBuoy, Heart, ChevronDown, Search, BookOpen, MessageSquare } from 'lucide-react';
 import { useAuthStore } from '@/features/auth/store';
 import { useUnreadMessages } from '@/features/messaging/hooks';
 import { useLogout } from '@/features/auth/hooks';
 import { useIsAssetPartner } from '@/features/asset-partners/hooks';
 import { cn } from '@/lib/utils/cn';
 import { SiteLink } from './site-link';
-import { usePrograms } from '@/features/platform/config';
 
 
 /**
@@ -46,16 +45,11 @@ export function UserMenu() {
   // `inFooter` items are already in the phone tab bar, so the drawer hides them
   // on mobile to avoid showing everything twice. Desktop has no footer bar, so
   // there they stay visible.
-  const programs = usePrograms();
   const items = [
     { href: '/bookings', label: 'My trips', icon: Car, inFooter: true },
     { href: '/messages', label: 'Messages', icon: MessageSquare, inFooter: true },
     { href: '/wishlist', label: 'Saved cars', icon: Heart, inFooter: true },
     { href: '/saved-searches', label: 'Saved searches', icon: Search, inFooter: false },
-    { href: '/wallet', label: 'Wallet', icon: Wallet, inFooter: false },
-    { href: '/citations', label: 'Tickets & tolls', icon: FileWarning, inFooter: false },
-    ...(programs.membership ? [{ href: '/membership', label: 'Membership', icon: Box, inFooter: false }] : []),
-    ...(programs.rewards ? [{ href: '/rewards', label: 'Rewards', icon: Gift, inFooter: false }] : []),
     { href: '/account', label: 'Account', icon: User, inFooter: true },
     { href: '/help', label: 'Help centre', icon: BookOpen, inFooter: false },
     { href: '/support', label: 'Support', icon: LifeBuoy, inFooter: false },
