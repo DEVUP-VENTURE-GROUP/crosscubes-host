@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, Lock, Truck, Check } from 'lucide-react';
+import { ShieldCheck, Lock, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -37,7 +37,6 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   const status = useAuthStore((s) => s.status);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
-  const [insuranceId, setInsuranceId] = useState<string | undefined>();
   const [addons, setAddons] = useState<Record<number, number>>({});
   const [codeDraft, setCodeDraft] = useState('');
   const [code, setCode] = useState('');
@@ -80,15 +79,14 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     vehicleId,
     start: day(start),
     end: day(end),
-    ...(insuranceId ? { insuranceOptionId: insuranceId } : {}),
     ...(Object.keys(addons).length ? { addons: Object.entries(addons).map(([id, quantity]) => ({ id: Number(id), quantity })) } : {}),
     ...(code ? { discountCode: code } : {}),
     ...(deliver && deliveryTo ? { delivery: { address: { ...deliveryTo, line_2: deliveryTo.line_2 || undefined, state: deliveryTo.state.toUpperCase() } } } : {}),
     ...(terms?.termsVersion ? { acceptedTermsVersion: terms.termsVersion } : {}),
   };
-  const hasPlans = !!options.data?.insurance.length;
-  // The guest chooses their own protection; nothing is priced until they have.
-  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading && (!deliver || !!deliveryTo) && (!hasPlans || !!insuranceId);
+  // Protection is chosen once, at Wheelbase's checkout, so it is left out of the price here.
+  const cheapestPlan = (options.data?.insurance ?? []).reduce<{ value: number; display: string } | null>((min, o) => (!min || o.pricePerDay.value < min.value ? o.pricePerDay : min), null);
+  const ready = DAY.test(choice.start) && DAY.test(choice.end) && choice.end > choice.start && !options.isLoading && (!deliver || !!deliveryTo);
   const quote = useQuery({
     queryKey: ['wb-quote', { ...choice, acceptedTermsVersion: undefined }],
     queryFn: () => wheelbaseApi.quote(choice),
@@ -120,7 +118,11 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
 
   const err = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
   const q = quote.data;
-  const reserve = q?.payment?.reserve?.amount;
+  // Wheelbase prices its default plan into a quote; the car's own lines and their tax are what stay the same whatever the guest picks at checkout.
+  const carLines = q ? q.line_items.filter((l) => l.type !== 'service' && l.amount.value > 0) : [];
+  const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
+  const carTax = carLines.reduce((sum, l) => sum + (l.tax_amount?.value ?? 0), 0);
+  const beforeProtection = q ? carLines.reduce((sum, l) => sum + l.amount.value, 0) - q.totals.discount.value + carTax : 0;
 
   if (sent) {
     return (
@@ -183,45 +185,6 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
         </section>
       )}
 
-      <section aria-labelledby="wb-protection">
-        <h3 id="wb-protection" className="text-sm font-semibold">Choose your protection</h3>
-        <p className="mb-2 text-xs text-muted-foreground">Every trip is insured through Wheelbase. Pick the plan that suits you.</p>
-        {options.isLoading ? (
-          <Skeleton className="h-20 w-full" />
-        ) : options.isError ? (
-          <p className="text-sm text-destructive">{err(options.error)}</p>
-        ) : (
-          <div role="radiogroup" className="space-y-2">
-            {options.data?.insurance.map((o) => (
-              <label key={o.id} className={cn('flex cursor-pointer gap-3 rounded-md border p-3 text-sm transition-colors', insuranceId === o.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40')}>
-                <input type="radio" name="wb-protection" className="mt-1" checked={insuranceId === o.id} onChange={() => setInsuranceId(o.id)} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex justify-between gap-2 font-medium">
-                    <span>{o.name}</span>
-                    <span>{o.pricePerDay.value ? `${o.pricePerDay.display}/day` : 'Included'}</span>
-                  </span>
-                  <span className="block text-muted-foreground">{o.deductible.value > 0 ? `Deductible ${o.deductible.display}` : 'No deductible'}</span>
-                  {/roamly/i.test(o.name) && (
-                    // Wheelbase's checkout enforces this but the API does not say so, so guests are told before they choose it.
-                    <span className="mt-1.5 block rounded bg-warning/10 px-2 py-1 text-xs text-warning">
-                      For travellers: only if your home is more than 100 miles from pickup. Covers damage to the car, not liability, so you’ll need your own liability insurance.
-                    </span>
-                  )}
-                  {o.features.length > 0 && (
-                    <ul className="mt-1.5 space-y-0.5 text-xs text-muted-foreground">
-                      {o.features.filter((f) => f.category !== 'Deductible').map((f) => {
-                        const detail = f.items.map((i) => i.name).filter(Boolean).join(', ');
-                        return <li key={f.category} className="flex gap-1.5"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" />{f.category}{detail ? `: ${detail}` : ''}</li>;
-                      })}
-                    </ul>
-                  )}
-                </span>
-              </label>
-            ))}
-          </div>
-        )}
-      </section>
-
       {!!options.data?.addons.length && (
         <section aria-labelledby="wb-extras">
           <h3 id="wb-extras" className="mb-2 text-sm font-semibold">Extras</h3>
@@ -257,7 +220,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
       <section aria-live="polite" className="space-y-1.5 text-sm">
         {!ready ? (
           <p className="text-muted-foreground">
-            {!(DAY.test(choice.start) && DAY.test(choice.end)) ? 'Choose your dates to see the full price.' : hasPlans && !insuranceId ? 'Choose a protection plan to see the full price.' : deliver && !deliveryTo ? 'Add the delivery address to see the full price.' : 'Choose your dates to see the full price.'}
+            {deliver && !deliveryTo && DAY.test(choice.start) ? 'Add the delivery address to see the price.' : 'Choose your dates to see the price.'}
           </p>
         ) : quote.isLoading ? (
           <Skeleton className="h-28 w-full" />
@@ -265,7 +228,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
           <p className="text-destructive">{err(quote.error)}</p>
         ) : q ? (
           <>
-            {q.line_items.filter((l) => l.amount.value > 0).map((l, i) => (
+            {carLines.map((l, i) => (
               <div key={i} className="flex justify-between gap-3">
                 <span className="text-muted-foreground">{l.type === 'rental' ? `${l.quantity} day${l.quantity === 1 ? '' : 's'}` : l.name}</span>
                 <span>{l.amount.display}</span>
@@ -274,21 +237,22 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
             {q.totals.discount.value > 0 && (
               <div className="flex justify-between text-success"><span>Discount</span><span>−{q.totals.discount.display}</span></div>
             )}
-            {q.taxes.map((t, i) => (
-              <div key={`t${i}`} className="flex justify-between"><span className="text-muted-foreground">{t.name}</span><span>{t.amount.display}</span></div>
-            ))}
+            {carTax > 0 && (
+              <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{usd(carTax)}</span></div>
+            )}
             {q.discount?.message && <p className="text-xs text-muted-foreground">{q.discount.message}</p>}
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Protection</span>
+              <span className="text-muted-foreground">{cheapestPlan ? `from ${cheapestPlan.display}/day` : 'at checkout'}</span>
+            </div>
             <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
-              <span>Total</span>
-              <span>{q.totals.total.display}</span>
+              <span>Total before protection</span>
+              <span>{usd(beforeProtection)}</span>
             </div>
             {q.totals.security_deposit.value > 0 && (
               <p className="text-xs text-muted-foreground">Plus a refundable {q.totals.security_deposit.display} security deposit.</p>
             )}
-            {reserve && reserve.value > 0 && reserve.value < q.totals.total.value && (
-              <p className="text-xs text-muted-foreground">{reserve.display} due now to hold the trip; the rest is charged before pickup.</p>
-            )}
-            <p className="text-xs text-muted-foreground">Wheelbase may add required extras at checkout, such as roadside assistance. You’ll see the final total before you pay.</p>
+            <p className="text-xs text-muted-foreground">You choose your protection plan on the next step, on Wheelbase’s secure checkout, where you also see the final total before you pay. Wheelbase may add required extras such as roadside assistance.</p>
             {(q.trip_details?.mileage_included || q.trip_details?.check_in_time) && (
               <p className="text-xs text-muted-foreground">
                 {[q.trip_details?.mileage_included ? `${q.trip_details.mileage_included} miles included` : '', q.trip_details?.check_in_time ? `pickup ${q.trip_details.check_in_time.display}` : '', q.trip_details?.check_out_time ? `return ${q.trip_details.check_out_time.display}` : '']
@@ -330,7 +294,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
       </Button>
 
       <div className="space-y-1.5 text-xs text-muted-foreground">
-        <p className="flex gap-2"><Lock className="h-3.5 w-3.5 shrink-0" />Next you’ll pay, sign the rental agreement and confirm your driver’s licence on Wheelbase, our booking and insurance partner.</p>
+        <p className="flex gap-2"><Lock className="h-3.5 w-3.5 shrink-0" />Next, on Wheelbase, our booking and insurance partner: choose your protection, pay, sign the rental agreement and confirm your driver’s licence.</p>
         <p className="flex gap-2"><ShieldCheck className="h-3.5 w-3.5 shrink-0" />Every trip is insured through Wheelbase. Your trip shows in My bookings.</p>
       </div>
     </div>

@@ -52,7 +52,7 @@ export interface WbCarOptions {
 
 export interface WbQuote {
   dates: { start_date: string; end_date: string; duration_nights: number };
-  line_items: { type: string; name: string; quantity: number; amount: WbMoney; required: boolean }[];
+  line_items: { type: string; name: string; quantity: number; amount: WbMoney; tax_amount?: WbMoney; required: boolean }[];
   taxes: { name: string; amount: WbMoney }[];
   totals: { subtotal: WbMoney; tax_total: WbMoney; discount: WbMoney; security_deposit: WbMoney; total: WbMoney };
   payment?: { reserve?: { amount: WbMoney; due_date: string | null } | null; final_balance?: { amount: WbMoney; due_date: string | null } | null };
