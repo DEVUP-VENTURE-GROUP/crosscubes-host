@@ -14,6 +14,7 @@ const api = {
   locations: jest.fn(),
   documents: jest.fn(),
   payments: jest.fn(),
+  updateDates: jest.fn(),
 };
 let configured = true;
 jest.mock('../infrastructure/wheelbase-api.client', () => {
@@ -232,6 +233,50 @@ describe('what the car earned', () => {
     api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'down'));
     await wheelbaseBookingService.syncBookings(NOW);
     expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'completed', amountCents: 15000, money: { revenueCents: 15000 } });
+  });
+});
+
+describe('same-day returns and dates changed in checkout', () => {
+  it('moves a same-day return on a CrossCubes request to the next day, once, at the same price', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    api.listBookings.mockResolvedValue([booking({ status: 'draft', start_date: S, end_date: S, updated_at: '2026-12-01T17:43:00Z' })]);
+    const next = new Date(Date.parse(`${S}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    api.updateDates.mockResolvedValue(booking({ status: 'draft', start_date: S, end_date: next, updated_at: '2026-12-01T17:44:00Z' }));
+
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(api.updateDates).toHaveBeenCalledWith(17000001, { start_date: S, end_date: next });
+    const row = await WheelbaseReservationModel.findById('17000001').lean();
+    expect(row!.period.end.toISOString().slice(0, 10)).toBe(next);
+    expect(row!.sameDayFixAt).toBeDefined();
+
+    api.listBookings.mockResolvedValue([booking({ status: 'draft', start_date: S, end_date: S, updated_at: '2026-12-01T17:50:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(api.updateDates).toHaveBeenCalledTimes(1);
+  });
+
+  it('never approves a 0-hour trip: tries the fix, and refuses if Wheelbase will not take it', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    api.listBookings.mockResolvedValue([booking({ status: 'negotiating', start_date: S, end_date: S, updated_at: '2026-12-01T17:43:00Z' })]);
+    api.updateDates.mockRejectedValue(new WheelbaseApiError(400, 'Dates are not available'));
+    await wheelbaseBookingService.syncBookings(NOW);
+    await expect(wheelbaseBookingService.act('17000001', 'approve')).rejects.toMatchObject({ code: 'SAME_DAY_TRIP' });
+    expect(api.transition).not.toHaveBeenCalled();
+  });
+
+  it('refuses to approve a same-day trip that was not booked on CrossCubes, and never changes its dates', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 55, status: 'negotiating', start_date: '2026-12-10', end_date: '2026-12-10' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(api.updateDates).not.toHaveBeenCalled();
+    await expect(wheelbaseBookingService.act('55', 'approve')).rejects.toMatchObject({ code: 'SAME_DAY_TRIP' });
+  });
+
+  it('tells the guest when the dates in Wheelbase differ from what they picked', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    const later = new Date(Date.parse(`${E}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+    api.listBookings.mockResolvedValue([booking({ status: 'draft', start_date: S, end_date: later, updated_at: '2026-12-01T18:00:00Z' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    const [t] = await wheelbaseBookingService.mine(guestId);
+    expect(t).toMatchObject({ datesChanged: true, sameDay: false, bookedStart: S, bookedEnd: E, end: later });
   });
 });
 

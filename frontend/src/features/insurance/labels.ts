@@ -38,6 +38,13 @@ export const RESERVATION_TONE: Record<ReservationState, 'success' | 'muted' | 'w
   cancelled: 'warning',
 };
 
+const dayOf = (d: string) => d.slice(0, 10);
+/** Pickup and return on the same day: a 0-hour trip Wheelbase charges as one day. */
+export const isSameDayTrip = (p: { start: string; end: string }) => dayOf(p.start) === dayOf(p.end);
+/** The trip's dates were edited in Wheelbase's checkout after the guest picked them on CrossCubes. */
+export const datesChangedInCheckout = (r: { bookedPeriod?: { start: string; end: string }; period: { start: string; end: string } }) =>
+  !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));
+
 export const reservationAmount = (cents: number | undefined, currency: string) =>
   cents === undefined ? '–' : (cents / 100).toLocaleString('en-US', { style: 'currency', currency: currency || 'USD' });
 

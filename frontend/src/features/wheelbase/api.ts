@@ -71,6 +71,12 @@ export interface WbTrip {
   state: 'pending' | 'active' | 'completed' | 'cancelled';
   /** Wheelbase opened checkout but the guest has not submitted it yet. */
   checkoutOpen: boolean;
+  /** Pickup and return on the same day: a 0-hour trip. */
+  sameDay: boolean;
+  /** The dates in Wheelbase differ from what the guest picked on CrossCubes. */
+  datesChanged: boolean;
+  bookedStart: string | null;
+  bookedEnd: string | null;
   currency: string;
   money: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number } | null;
   canPay: boolean;

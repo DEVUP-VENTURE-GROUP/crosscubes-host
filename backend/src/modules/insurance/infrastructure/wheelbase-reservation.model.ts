@@ -37,6 +37,10 @@ export interface WheelbaseReservationDoc {
   sourceCreatedAt?: Date;
   /** Where the row came from; older rows came through the retired Zapier feed. */
   source?: 'zapier' | 'api';
+  /** The dates the guest picked on CrossCubes; Wheelbase's checkout lets them be edited afterwards. */
+  bookedPeriod?: { start: Date; end: Date };
+  /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
+  sameDayFixAt?: Date;
   /** Last time this one booking was re-read from Wheelbase on demand. */
   checkedAt?: Date;
   /** The CrossCubes Terms the guest accepted when booking here. */
@@ -70,6 +74,8 @@ const schema = new Schema<WheelbaseReservationDoc>(
     listingName: String,
     acceptedTerms: { version: String, acceptedAt: Date, ip: String },
     checkedAt: Date,
+    bookedPeriod: { start: Date, end: Date },
+    sameDayFixAt: Date,
     money: {
       subtotalCents: Number,
       taxCents: Number,

@@ -474,6 +474,7 @@ export interface WheelbaseReservationRow {
   source?: 'zapier' | 'api';
   userId?: string;
   listingName?: string;
+  bookedPeriod?: { start: string; end: string };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
   sourceCreatedAt?: string;
   updatedAt: string;

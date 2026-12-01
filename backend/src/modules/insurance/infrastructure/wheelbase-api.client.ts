@@ -267,6 +267,7 @@ export const wheelbaseApi = {
     idempotencyKey: string,
   ) => call<WbBooking>('POST', '/v1/bookings', { body, idempotencyKey }),
   checkoutLink: (bookingId: number, type: 'booking' | 'payment') => call<{ type: string; url: string; expires_at: string }>('POST', `/v1/bookings/${bookingId}/links`, { body: { type } }),
+  updateDates: (bookingId: number, body: { start_date?: string; end_date?: string }) => call<WbBooking>('PATCH', `/v1/bookings/${bookingId}`, { body }),
   transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>
     call<WbBooking>('POST', `/v1/bookings/${bookingId}/${action}`, { body }),
 };

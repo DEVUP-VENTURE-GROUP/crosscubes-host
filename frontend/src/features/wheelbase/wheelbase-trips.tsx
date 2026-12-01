@@ -94,6 +94,16 @@ export function WheelbaseTrips() {
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>
+                {t.sameDay && (t.state === 'pending' || t.state === 'active') && (
+                  <p className="rounded bg-warning/10 px-2 py-1 text-sm text-warning">
+                    Pickup and return are at the same time, which gives you no time with the car. {t.state === 'pending' ? 'Continue checkout and set your return to a later day.' : 'Contact us so we can fix your return date.'}
+                  </p>
+                )}
+                {t.datesChanged && !t.sameDay && t.bookedStart && t.bookedEnd && (
+                  <p className="text-xs text-muted-foreground">
+                    Dates changed in Wheelbase checkout: you picked {dateText(t.bookedStart)} → {dateText(t.bookedEnd)}.
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-3 pt-1 text-sm">
                   {t.state !== 'cancelled' && !t.checkoutOpen && (
                     <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === t.id} onClick={() => setOpenDocs((d) => (d === t.id ? null : t.id))}>

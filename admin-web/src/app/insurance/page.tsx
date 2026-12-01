@@ -16,7 +16,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { DataTable, type Column } from '@/features/admin/components/data-table';
 import { adminApi, type WheelbaseCarRow, type WheelbaseListingRow, type WheelbaseOverview, type WheelbaseReservationRow } from '@/features/admin/api';
-import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, type InsuranceStatus } from '@/features/insurance/labels';
+import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, type InsuranceStatus } from '@/features/insurance/labels';
 import { ApiError } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/utils/format';
 
@@ -243,7 +243,17 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
     { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? r.listingName ?? 'Car' : <span className="text-warning">{r.listingName ?? `Listing ${r.rentalId}`} not linked</span>) },
     { header: 'Dates', cell: (r) => reservationDates(r.period.start, r.period.end), sortValue: (r) => r.period.start },
     { header: 'Guest', cell: (r) => <span>{r.renterName || '–'}{r.userId ? <span className="block text-xs text-muted-foreground">Booked on CrossCubes</span> : null}</span>, hideOnMobile: true },
-    { header: 'Status', cell: (r) => (isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>), sortValue: (r) => r.state },
+    {
+      header: 'Status',
+      cell: (r) => (
+        <span className="flex flex-wrap gap-1">
+          {isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>}
+          {(r.state === 'pending' || r.state === 'active') && isSameDayTrip(r.period) && <Badge tone="destructive">Same-day return</Badge>}
+          {datesChangedInCheckout(r) && <Badge tone="warning">Dates changed in checkout</Badge>}
+        </span>
+      ),
+      sortValue: (r) => r.state,
+    },
     { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
     { header: 'Paid', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.paidCents, r), sortValue: (r) => r.money?.paidCents ?? 0 },
     { header: 'Refunded', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.refundedCents, r), sortValue: (r) => r.money?.refundedCents ?? 0 },

@@ -8,7 +8,7 @@ import { ErrorState } from '@/components/ui/states';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api/types';
-import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates } from '@/features/insurance/labels';
+import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
@@ -103,9 +103,19 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                       </span>
                     </span>
                     {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
+                    {(b.state === 'pending' || b.state === 'active') && isSameDayTrip(b.period) && <Badge tone="destructive">Same-day return</Badge>}
+                    {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
                     {b.state === 'pending' && !isDraft(b) && (
                       <span className="flex gap-2">
-                        <Button size="sm" loading={busy} onClick={() => void ask(b, 'approve')}>Approve</Button>
+                        <Button
+                          size="sm"
+                          loading={busy}
+                          disabled={isSameDayTrip(b.period)}
+                          title={isSameDayTrip(b.period) ? 'Pickup and return are at the same time. Decline with a note, or change the return in Wheelbase first.' : undefined}
+                          onClick={() => void ask(b, 'approve')}
+                        >
+                          Approve
+                        </Button>
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => void ask(b, 'decline')}>Decline</Button>
                       </span>
                     )}

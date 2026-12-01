@@ -38,6 +38,7 @@ export interface MyHubWheelbaseBooking {
   renterName?: string;
   listingName?: string;
   userId?: string;
+  bookedPeriod?: { start: string; end: string };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
 }
 

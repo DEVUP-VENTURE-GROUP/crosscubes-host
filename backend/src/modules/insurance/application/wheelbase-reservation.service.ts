@@ -44,7 +44,15 @@ export interface ReservationExtra {
   listingName?: string;
   userId?: string;
   terms?: { version: string; acceptedAt: Date; ip?: string };
+  bookedPeriod?: { start: Date; end: Date };
 }
+
+const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+/** Pickup and return on the same calendar day: Wheelbase hands cars over and back at the same time, so this is a 0-hour trip. */
+export const isSameDay = (p: { start: Date | string; end: Date | string }): boolean => dayOf(p.start) === dayOf(p.end);
+/** The trip's dates in Wheelbase no longer match what the guest picked on CrossCubes. */
+export const datesChanged = (r: { bookedPeriod?: { start: Date | string; end: Date | string }; period: { start: Date | string; end: Date | string } }): boolean =>
+  !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));
 
 /**
  * The one rule every statement uses for Wheelbase money: an approved trip that ended inside the period counts at what
@@ -124,6 +132,7 @@ export const wheelbaseReservationService = {
           ...(extra.listingName ? { listingName: extra.listingName } : {}),
           ...(extra.userId ? { userId: extra.userId } : {}),
           ...(extra.terms ? { acceptedTerms: extra.terms } : {}),
+          ...(extra.bookedPeriod ? { bookedPeriod: extra.bookedPeriod } : {}),
         },
       },
       { upsert: true },
