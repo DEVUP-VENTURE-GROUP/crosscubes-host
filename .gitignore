@@ -47,3 +47,6 @@ get-your-ride/
 
 # Vercel CLI link
 .vercel
+
+# Private logins and notes; never committed or uploaded.
+.vault/

@@ -9,3 +9,4 @@ docs
 **/.env.production
 **/*.pem
 .git
+.vault
