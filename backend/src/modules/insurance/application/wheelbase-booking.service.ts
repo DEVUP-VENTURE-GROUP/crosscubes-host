@@ -562,7 +562,7 @@ export const wheelbaseBookingService = {
   async cancelMine(userId: string, reservationId: string, reason?: string) {
     const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
     if (!r) throw new NotFoundError('Booking');
-    return this.act(reservationId, 'cancel', reason);
+    return this.act(reservationId, 'cancel', reason || (r.state === 'pending' ? 'Withdrawn by the guest on CrossCubes' : undefined));
   },
 
   /** Staff approve, decline or cancel a booking in Wheelbase; the guest is emailed by Wheelbase and the row refreshes at once. */
@@ -584,7 +584,9 @@ export const wheelbaseBookingService = {
     }
     let b: WbBooking;
     try {
-      await wheelbaseApi.transition(Number(reservationId), action, { ...(reason ? { reason } : {}), notify: true });
+      // Wheelbase cancels only confirmed trips; a request or unfinished checkout is ended by declining it.
+      const call = action === 'cancel' && r.state === 'pending' ? 'decline' : action;
+      await wheelbaseApi.transition(Number(reservationId), call, { ...(reason ? { reason } : {}), notify: true });
       b = await wheelbaseApi.getBooking(Number(reservationId));
     } catch (err) {
       if (err instanceof WheelbaseApiError && err.status >= 400 && err.status < 500) throw new ConflictError(err.upstreamMessage, 'WHEELBASE_REFUSED');

@@ -495,7 +495,8 @@ describe('the guest’s own booking', () => {
     api.transition.mockResolvedValue(booking({ status: 'renter_withdrew' }));
     api.getBooking.mockResolvedValue(booking({ status: 'renter_withdrew', updated_at: '2026-12-01T18:00:00Z' }));
     expect(await wheelbaseBookingService.cancelMine(guestId, '17000001')).toMatchObject({ state: 'cancelled' });
-    expect(api.transition).toHaveBeenCalledWith(17000001, 'cancel', { notify: true });
+    // A request is ended by declining it; Wheelbase cancels only confirmed trips.
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'decline', { reason: 'Withdrawn by the guest on CrossCubes', notify: true });
   });
 });
 
@@ -509,6 +510,15 @@ describe('staff answering a request', () => {
     expect(await wheelbaseBookingService.act('17000001', 'approve')).toEqual({ reservationId: '17000001', status: 'approved', state: 'active' });
     expect(api.transition).toHaveBeenCalledWith(17000001, 'approve', { notify: true });
     expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ state: 'active' });
+  });
+
+  it('cancels a confirmed trip with cancel, as Wheelbase requires', async () => {
+    api.listBookings.mockResolvedValue([booking({ status: 'imminent' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.transition.mockResolvedValue(booking({ status: 'cancelled_owner' }));
+    api.getBooking.mockResolvedValue(booking({ status: 'cancelled_owner', updated_at: '2026-12-01T16:00:00Z' }));
+    await wheelbaseBookingService.act('17000001', 'cancel');
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'cancel', { notify: true });
   });
 
   it('lets a city answer only its own bookings', async () => {
