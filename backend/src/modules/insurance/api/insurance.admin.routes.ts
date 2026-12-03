@@ -35,9 +35,10 @@ router.get(
 router.get(
   '/insurance/wheelbase/analytics',
   authorize('admin:read'),
-  asyncHandler(async (_req, res) => {
+  validate({ query: z.object({ period: z.enum(['month', '30d', 'year', 'all']).optional(), source: z.enum(['all', 'crosscubes']).optional() }) }),
+  asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    sendSuccess(res, await wheelbaseReservationService.analytics(14));
+    sendSuccess(res, await wheelbaseReservationService.analytics({ period: req.query.period as 'month' | '30d' | 'year' | 'all' | undefined, source: req.query.source as 'all' | 'crosscubes' | undefined }));
   }),
 );
 

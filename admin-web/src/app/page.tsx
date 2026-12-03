@@ -1,6 +1,7 @@
 'use client';
 
-import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2, Landmark } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -9,12 +10,26 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatTile } from '@/components/ui/stat-tile';
 import { BarChart } from '@/components/ui/charts';
 import { formatMoney } from '@/lib/utils/format';
-import { adminApi } from '@/features/admin/api';
+import { adminApi, type WheelbasePeriod, type WheelbaseSource } from '@/features/admin/api';
+
+const PERIODS: { value: WheelbasePeriod; label: string }[] = [
+  { value: 'month', label: 'This month' },
+  { value: '30d', label: 'Last 30 days' },
+  { value: 'year', label: 'This year' },
+  { value: 'all', label: 'All time' },
+];
+const SOURCES: { value: WheelbaseSource; label: string }[] = [
+  { value: 'all', label: 'All Wheelbase bookings' },
+  { value: 'crosscubes', label: 'Booked on CrossCubes' },
+];
 import { adminPath } from '@/lib/admin-path';
 
 export default function AdminDashboard() {
   const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['admin-metrics'], queryFn: () => adminApi.metrics(), refetchInterval: 30_000 });
-  const wb = useQuery({ queryKey: ['admin-wheelbase-analytics'], queryFn: () => adminApi.wheelbaseAnalytics(), refetchInterval: 60_000 });
+  const [period, setPeriod] = useState<WheelbasePeriod>('month');
+  const [source, setSource] = useState<WheelbaseSource>('all');
+  const wbAll = useQuery({ queryKey: ['admin-wheelbase-analytics', 'all', 'all'], queryFn: () => adminApi.wheelbaseAnalytics('all', 'all'), refetchInterval: 60_000 });
+  const wb = useQuery({ queryKey: ['admin-wheelbase-analytics', period, source], queryFn: () => adminApi.wheelbaseAnalytics(period, source), refetchInterval: 60_000, placeholderData: (prev) => prev });
 
   if (isError && !data) return <ErrorState message="We couldn’t load the platform numbers." retry={() => void refetch()} />;
   if (isLoading || !data)
@@ -35,7 +50,8 @@ export default function AdminDashboard() {
 
   const cur = data.revenue.currency;
   const w = wb.data;
-  const waiting = w?.byState.pending ?? 0;
+  // Work to do is never hidden by the period or source chosen above.
+  const waiting = wbAll.data?.byState.pending ?? 0;
   const queue = data.hosts.pending + data.vehicles.pendingVerification + data.tickets.open + waiting;
   const STATE_LABEL: Record<string, string> = { checkout_open: 'Checkout not finished', pending: 'Requested', active: 'Booked', completed: 'Completed', cancelled: 'Cancelled' };
   const stateTotal = w ? Object.values(w.byState).reduce((a, b) => a + (b ?? 0), 0) : 0;
@@ -54,10 +70,21 @@ export default function AdminDashboard() {
 
       {/* Business health */}
       <section className="space-y-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Business</h2>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Business</h2>
+          <div className="flex flex-wrap gap-2">
+            <select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value as WheelbasePeriod)} className="h-9 rounded-md border border-border bg-card px-3 text-sm">
+              {PERIODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            <select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value as WheelbaseSource)} className="h-9 rounded-md border border-border bg-card px-3 text-sm">
+              {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
           <StatTile tone="primary" icon={<TrendingUp className="h-5 w-5" />} label="Booked value" value={w ? formatMoney({ amount: w.totals.grossCents, currency: cur }) : '…'} sub={w ? `${w.totals.booked} booked trips · ${w.totals.requests} requests` : 'Wheelbase bookings'} href={adminPath('insurance')} />
-          <StatTile tone="primary" icon={<Wallet className="h-5 w-5" />} label="Paid through Wheelbase" value={w ? formatMoney({ amount: w.totals.paidCents, currency: cur }) : '…'} sub={w ? `${w.totals.onCrossCubes} of ${w.totals.requests} booked on CrossCubes` : ''} href={adminPath('insurance')} />
+          <StatTile tone="primary" icon={<Wallet className="h-5 w-5" />} label="Guests paid" value={w ? formatMoney({ amount: w.totals.paidCents, currency: cur }) : '…'} sub="Rent, protection and tax, collected by Wheelbase" href={adminPath('insurance')} />
+          <StatTile tone="primary" icon={<Landmark className="h-5 w-5" />} label="Paid out to you" value={w ? formatMoney({ amount: w.totals.payoutCents, currency: cur }) : '…'} sub={w ? `${w.totals.onCrossCubes} of ${w.totals.requests} booked on CrossCubes` : ''} href={adminPath('insurance')} />
           <StatTile icon={<Users className="h-5 w-5" />} label="Users" value={data.users.total.toLocaleString()} href={adminPath('users')} sub={`+${data.users.newThisWeek} this week`} />
           <StatTile icon={<Car className="h-5 w-5" />} label="Vehicles listed" value={data.vehicles.listed.toLocaleString()} href={adminPath('vehicles')} sub={`${data.vehicles.pendingVerification} pending verification`} />
         </div>
@@ -78,7 +105,7 @@ export default function AdminDashboard() {
       <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
         <Card className="min-w-0 lg:col-span-2">
           <CardHeader>
-            <CardTitle>Booking requests per day, last 14 days</CardTitle>
+            <CardTitle>Booking requests per day, last 14 days{source === 'crosscubes' ? ' (CrossCubes)' : ''}</CardTitle>
           </CardHeader>
           <CardContent>
             {wb.isLoading ? (

@@ -12,7 +12,7 @@ import { userService } from '../../users/application/user.service';
 import { userRepository } from '../../users/infrastructure/user.repository';
 import { eligibilityService } from '../../bookings/application/eligibility.service';
 import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
-import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
+import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbPayoutEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
 import { wheelbaseReservationService, reservationState, isDraft, isSameDay, datesChanged } from './wheelbase-reservation.service';
@@ -52,6 +52,28 @@ export function refundedCents(payments: WbPaymentEntry[]): number {
   if (charges.length) return charges.reduce((sum, p) => sum + cents(p.refunded), 0);
   return payments.filter((p) => p.type === 'refund' && !p.scheduled && /complete|succeed|settled/i.test(p.status)).reduce((sum, p) => sum + cents(p.amount), 0);
 }
+
+/** Money paid out to the dealer's bank: completed payouts only. */
+export function payoutCents(payouts: WbPayoutEntry[] = []): number {
+  return payouts.filter((p) => /complete|paid|deposited/i.test(p.status)).reduce((sum, p) => sum + cents(p.amount), 0);
+}
+
+/**
+ * Refunds and payouts for a paid booking, from one payments read. A failed read keeps what was known, so a slow
+ * Wheelbase never wipes figures; an unpaid booking needs no read.
+ */
+async function moneyFlows(id: string, paid: boolean, known?: WheelbaseMoney): Promise<{ refundedCents?: number; payoutCents?: number }> {
+  if (!paid) return { refundedCents: 0, payoutCents: 0 };
+  try {
+    const r = await wheelbaseApi.payments(Number(id));
+    return { refundedCents: refundedCents(r.payments), payoutCents: payoutCents(r.payouts) };
+  } catch {
+    return { refundedCents: known?.refundedCents, payoutCents: known?.payoutCents };
+  }
+}
+
+const withFlows = (money: WheelbaseMoney | undefined, flows: { refundedCents?: number; payoutCents?: number }): WheelbaseMoney | undefined =>
+  money ? { ...money, ...(flows.refundedCents !== undefined ? { refundedCents: flows.refundedCents } : {}), ...(flows.payoutCents !== undefined ? { payoutCents: flows.payoutCents } : {}) } : undefined;
 
 const FULL_READ_MS = 24 * 3_600_000;
 const BOOKED = new Set(['active', 'completed']);
@@ -328,7 +350,7 @@ export const wheelbaseBookingService = {
     const changed = parsed.filter(({ input, extra }) => {
       const k = known.get(input.reservationId);
       // A paid booking whose refunds were never read, or a booked trip whose earnings were never read, is read once, so older trips fill in too.
-      const refundsUnread = (extra.money?.paidCents ?? 0) > 0 && k?.money?.refundedCents === undefined;
+      const refundsUnread = (extra.money?.paidCents ?? k?.money?.paidCents ?? 0) > 0 && (k?.money?.refundedCents === undefined || k?.money?.payoutCents === undefined);
       const earningsUnread = BOOKED.has(reservationState(input.status)) && k?.money?.revenueCents === undefined;
       return !k || refundsUnread || earningsUnread || k.status !== input.status || !k.sourceUpdatedAt || !input.updatedAt || +new Date(k.sourceUpdatedAt) !== +input.updatedAt;
     });
@@ -343,8 +365,7 @@ export const wheelbaseBookingService = {
         }
         const hadMoney = (extra.money?.paidCents ?? 0) > 0 || (known.get(input.reservationId)?.money?.paidCents ?? 0) > 0;
         // A failed payments read keeps the last known refund rather than failing the booking.
-        const refunded = hadMoney ? await wheelbaseApi.payments(Number(input.reservationId)).then(refundedCents).catch(() => known.get(input.reservationId)?.money?.refundedCents) : 0;
-        const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+        const money = withFlows(extra.money, await moneyFlows(input.reservationId, hadMoney, known.get(input.reservationId)?.money));
         await wheelbaseReservationService.ingest(input, { ...extra, money }, now);
         if (isSameDay({ start: input.from, end: input.to })) await this.fixSameDay(input.reservationId, now);
       } catch (err) {
@@ -544,8 +565,7 @@ export const wheelbaseBookingService = {
         const { input, extra, valid } = fromApi(b);
         if (valid) {
           const paid = (extra.money?.paidCents ?? 0) > 0;
-          const refunded = paid ? await wheelbaseApi.payments(Number(r._id)).then(refundedCents).catch(() => r.money?.refundedCents) : 0;
-          const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+          const money = withFlows(extra.money, await moneyFlows(r._id, paid, r.money));
           await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
           if (isSameDay({ start: input.from, end: input.to })) await this.fixSameDay(r._id, now);
           // Who may drive is only worth reading once the guest has submitted checkout.
@@ -642,8 +662,7 @@ export const wheelbaseBookingService = {
       throw err;
     }
     const { input, extra, valid } = fromApi(b);
-    const refunded = (extra.money?.paidCents ?? 0) > 0 ? await wheelbaseApi.payments(Number(reservationId)).then(refundedCents).catch(() => r.money?.refundedCents) : 0;
-    const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
+    const money = withFlows(extra.money, await moneyFlows(reservationId, (extra.money?.paidCents ?? 0) > 0, r.money));
     if (valid) await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) });
     return { reservationId, status: b.status, state: reservationState(b.status) };
   },

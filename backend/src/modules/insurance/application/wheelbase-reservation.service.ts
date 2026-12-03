@@ -54,6 +54,16 @@ export const isSameDay = (p: { start: Date | string; end: Date | string }): bool
 export const datesChanged = (r: { bookedPeriod?: { start: Date | string; end: Date | string }; period: { start: Date | string; end: Date | string } }): boolean =>
   !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));
 
+export type AnalyticsPeriod = 'month' | '30d' | 'year' | 'all';
+
+/** Start of an analytics period in UTC; null means all time. */
+function periodStart(period: AnalyticsPeriod, now: Date): Date | null {
+  if (period === 'month') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  if (period === 'year') return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  if (period === '30d') return new Date(now.getTime() - 30 * 86_400_000);
+  return null;
+}
+
 /**
  * The one rule every statement uses for Wheelbase money: an approved trip that ended inside the period counts at what
  * the car earned. Not every dealer marks a trip returned in Wheelbase, so an approved trip that has ended counts too;
@@ -104,10 +114,12 @@ export const wheelbaseReservationService = {
           ...extra.money,
           ...(extra.money.revenueCents === undefined && existing?.money?.revenueCents !== undefined ? { revenueCents: existing.money.revenueCents } : {}),
           ...(extra.money.refundedCents === undefined && existing?.money?.refundedCents !== undefined ? { refundedCents: existing.money.refundedCents } : {}),
+          ...(extra.money.payoutCents === undefined && existing?.money?.payoutCents !== undefined ? { payoutCents: existing.money.payoutCents } : {}),
         }
       : undefined;
     const amountCents = money?.revenueCents ?? money?.subtotalCents;
-    const newRefundRead = (extra.money?.refundedCents !== undefined && existing?.money?.refundedCents === undefined) || (extra.money?.revenueCents !== undefined && existing?.money?.revenueCents === undefined);
+    const newRefundRead = (extra.money?.refundedCents !== undefined && existing?.money?.refundedCents === undefined) ||
+      (extra.money?.payoutCents !== undefined && existing?.money?.payoutCents === undefined) || (extra.money?.revenueCents !== undefined && existing?.money?.revenueCents === undefined);
     if (existing && !newRefundRead && existing.sourceUpdatedAt && input.updatedAt && +existing.sourceUpdatedAt === +input.updatedAt && existing.state === state) {
       return { reservationId: existing._id, state, linked: !!existing.vehicleId, ignored: 'unchanged' };
     }
@@ -203,17 +215,25 @@ export const wheelbaseReservationService = {
    * HQ's analytics over every Wheelbase booking, in one aggregation: where each stands, booked value, paid and refunded,
    * the share made on CrossCubes, each city's numbers, and new requests per day. Unfinished checkouts are kept apart.
    */
-  async analytics(days = 14, now = new Date()) {
+  async analytics(opts: { period?: AnalyticsPeriod; source?: 'all' | 'crosscubes'; days?: number } = {}, now = new Date()) {
+    const days = opts.days ?? 14;
     const since = new Date(now.getTime() - days * 86_400_000);
+    const from = periodStart(opts.period ?? 'all', now);
+    // Bookings are counted in the period they were made; "CrossCubes" means booked on our own site or app.
+    const scope: Record<string, unknown> = {
+      ...(from ? { $expr: { $gte: [{ $ifNull: ['$sourceCreatedAt', '$createdAt'] }, from] } } : {}),
+      ...(opts.source === 'crosscubes' ? { userId: { $exists: true } } : {}),
+    };
     const draft = { $and: [{ $eq: ['$state', 'pending'] }, { $regexMatch: { input: { $ifNull: ['$status', ''] }, regex: 'draft', options: 'i' } }] };
     const booked = { $in: ['$state', ['active', 'completed']] };
     const sum = (field: string, when: unknown = true) => ({ $sum: { $cond: [when, { $ifNull: [field, 0] }, 0] } });
     const [r] = await WheelbaseReservationModel.aggregate<{
       byState: { _id: string; count: number }[];
-      totals: { booked: number; gross: number; paid: number; refunded: number; onCrossCubes: number; requests: number }[];
+      totals: { booked: number; gross: number; paid: number; refunded: number; payout: number; onCrossCubes: number; requests: number }[];
       byHub: { _id: string | null; bookings: number; booked: number; gross: number; waiting: number }[];
       perDay: { _id: string; count: number }[];
     }>([
+      ...(Object.keys(scope).length ? [{ $match: scope }] : []),
       { $addFields: { _draft: draft, _booked: booked } },
       {
         $facet: {
@@ -226,6 +246,7 @@ export const wheelbaseReservationService = {
                 gross: sum('$money.totalCents', '$_booked'),
                 paid: sum('$money.paidCents'),
                 refunded: sum('$money.refundedCents'),
+                payout: sum('$money.payoutCents'),
                 onCrossCubes: { $sum: { $cond: [{ $and: [{ $not: ['$_draft'] }, { $gt: ['$userId', null] }] }, 1, 0] } },
                 requests: { $sum: { $cond: ['$_draft', 0, 1] } },
               },
@@ -253,10 +274,12 @@ export const wheelbaseReservationService = {
     ]).exec();
     const hubs = new Map((await HubModel.find({ _id: { $in: r.byHub.map((h) => h._id).filter(Boolean) } }).select('name code').lean<{ _id: string; name: string; code: string }[]>()).map((h) => [h._id, h]));
     const counts = new Map(r.perDay.map((d) => [d._id, d.count]));
-    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, onCrossCubes: 0, requests: 0 };
+    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, payout: 0, onCrossCubes: 0, requests: 0 };
     return {
       byState: Object.fromEntries(r.byState.map((s) => [s._id, s.count])) as Partial<Record<'checkout_open' | WheelbaseReservationState, number>>,
-      totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, refundedCents: t.refunded, onCrossCubes: t.onCrossCubes },
+      period: opts.period ?? 'all',
+      source: opts.source ?? 'all',
+      totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, payoutCents: t.payout, refundedCents: t.refunded, onCrossCubes: t.onCrossCubes },
       byHub: r.byHub
         .map((h) => ({ hubId: h._id, name: (h._id && hubs.get(h._id)?.name) || 'No city', bookings: h.bookings, booked: h.booked, grossCents: h.gross, waiting: h.waiting }))
         .sort((a, b) => b.bookings - a.bookings),

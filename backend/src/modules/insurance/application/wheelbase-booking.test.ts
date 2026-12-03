@@ -79,7 +79,7 @@ beforeEach(async () => {
   Object.values(api).forEach((f) => f.mockReset());
   // Unless a test says otherwise, single-booking and payment reads fail, as a slow Wheelbase would; the read must survive that.
   api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'not answered'));
-  api.payments.mockResolvedValue([]);
+  api.payments.mockResolvedValue({ payments: [], payouts: [] });
   api.drivers.mockRejectedValue(new WheelbaseApiError(503, 'not answered'));
   jest.restoreAllMocks();
   bookingCfg = {};
@@ -183,15 +183,18 @@ describe('reading at scale', () => {
       booking({ id: 1, status: 'imminent', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } }),
       booking({ id: 2, status: 'negotiating' }),
     ]);
-    api.payments.mockResolvedValue([{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(0) }]);
+    api.payments.mockResolvedValue({ payments: [{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(0) }], payouts: [] });
     await wheelbaseBookingService.syncBookings(NOW);
     expect(api.payments).toHaveBeenCalledTimes(1);
     expect(api.payments).toHaveBeenCalledWith(1);
 
     api.listBookings.mockResolvedValue([booking({ id: 1, status: 'cancelled_renter', updated_at: '2026-12-02T10:00:00Z', payment: { total: money(22000), total_paid: money(22000), balance: money(0) } })]);
-    api.payments.mockResolvedValue([{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(15000) }]);
+    api.payments.mockResolvedValue({
+      payments: [{ id: 9, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(15000) }],
+      payouts: [{ id: 1, status: 'completed', amount: money(4000) }, { id: 2, status: 'scheduled', amount: money(999) }],
+    });
     await wheelbaseBookingService.syncBookings(NOW);
-    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'cancelled', money: { paidCents: 22000, refundedCents: 15000 } });
+    expect(await WheelbaseReservationModel.findById('1').lean()).toMatchObject({ state: 'cancelled', money: { paidCents: 22000, refundedCents: 15000, payoutCents: 4000 } });
   });
 
   it('reads refunds once for a paid booking stored before refunds were tracked', async () => {
@@ -199,7 +202,7 @@ describe('reading at scale', () => {
     await WheelbaseReservationModel.create({ _id: '7', rentalId: 504956, status: 'imminent', state: 'active', period: { start: new Date('2026-12-10T12:00:00Z'), end: new Date('2026-12-12T12:00:00Z') }, sourceUpdatedAt: new Date(paid.updated_at!), money: { subtotalCents: 20000, taxCents: 2000, depositCents: 0, totalCents: 22000, paidCents: 22000 } });
     api.listBookings.mockResolvedValue([paid]);
     api.getBooking.mockResolvedValue({ ...paid, line_items: [{ type: 'rental', name: 'Rental', quantity: 1, amount: money(20000), tax_amount: money(0), required: false }] });
-    api.payments.mockResolvedValue([{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(5000) }]);
+    api.payments.mockResolvedValue({ payments: [{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(5000) }], payouts: [] });
     await wheelbaseBookingService.syncBookings(NOW);
     expect(await WheelbaseReservationModel.findById('7').lean()).toMatchObject({ money: { refundedCents: 5000 } });
     await wheelbaseBookingService.syncBookings(new Date(NOW.getTime() + 60_000));
@@ -324,13 +327,15 @@ describe('HQ analytics', () => {
       booking({ id: 4, status: 'draft' }),
       booking({ id: 5, status: 'cancelled_renter', payment: paid(22000) }),
     ]);
-    api.payments.mockImplementation(async (id: number) => (id === 5 ? [{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(22000) }] : []));
+    api.payments.mockImplementation(async (id: number) => ({ payments: id === 5 ? [{ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22000), refunded: money(22000) }] : [], payouts: [] }));
     await wheelbaseBookingService.syncBookings(NOW);
     await WheelbaseReservationModel.updateOne({ _id: '1' }, { $set: { userId: 'guest-1' } });
 
-    const a = await wheelbaseReservationService.analytics(14, NOW);
+    const a = await wheelbaseReservationService.analytics({}, NOW);
     expect(a.byState).toEqual({ active: 1, completed: 1, pending: 1, checkout_open: 1, cancelled: 1 });
-    expect(a.totals).toEqual({ requests: 4, booked: 2, grossCents: 44000, paidCents: 66000, refundedCents: 22000, onCrossCubes: 1 });
+    expect(a.totals).toEqual({ requests: 4, booked: 2, grossCents: 44000, paidCents: 66000, payoutCents: 0, refundedCents: 22000, onCrossCubes: 1 });
+    expect((await wheelbaseReservationService.analytics({ source: 'crosscubes' }, NOW)).totals).toMatchObject({ requests: 1, booked: 1, grossCents: 22000 });
+    expect((await wheelbaseReservationService.analytics({ period: 'month' }, new Date('2027-01-15T00:00:00Z'))).totals).toMatchObject({ requests: 0, booked: 0 });
     expect(a.byHub).toEqual([{ hubId: 'hou', name: 'Houston', bookings: 4, booked: 2, grossCents: 44000, waiting: 1 }]);
     expect(a.perDay).toHaveLength(14);
     expect(a.perDay.at(-1)).toEqual({ day: '2026-12-01', count: 4 });

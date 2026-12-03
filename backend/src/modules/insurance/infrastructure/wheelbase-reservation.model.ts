@@ -13,6 +13,8 @@ export interface WheelbaseMoney {
   balanceCents?: number;
   /** Money Wheelbase has returned to the guest so far. */
   refundedCents?: number;
+  /** What Wheelbase has paid out to the dealer's bank for this booking. */
+  payoutCents?: number;
   /** What the car earned: rental, delivery, mileage and extras less discount; never protection, e-signature or Wheelbase's fee. */
   revenueCents?: number;
 }
@@ -88,6 +90,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
       balanceCents: Number,
       refundedCents: Number,
       revenueCents: Number,
+      payoutCents: Number,
     },
   },
   { timestamps: true, _id: false, collection: 'wheelbase_reservations' },

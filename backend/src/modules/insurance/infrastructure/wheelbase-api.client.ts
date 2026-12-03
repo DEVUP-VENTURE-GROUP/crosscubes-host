@@ -124,6 +124,12 @@ export interface WbPaymentEntry {
   original_payment_id?: number | null;
 }
 
+export interface WbPayoutEntry {
+  id: number;
+  status: string;
+  amount: Money;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -296,7 +302,7 @@ export const wheelbaseApi = {
     return out;
   },
   getBooking: (id: number) => call<WbBooking>('GET', `/v1/bookings/${id}`),
-  payments: async (id: number) => (await call<{ payments: WbPaymentEntry[] }>('GET', `/v1/bookings/${id}/payments`)).payments,
+  payments: (id: number) => call<{ payments: WbPaymentEntry[]; payouts?: WbPayoutEntry[] }>('GET', `/v1/bookings/${id}/payments`),
   availability: (listingId: number, from: string, to: string) =>
     call<{ unavailable: { start_date: string; end_date: string }[] }>('GET', `/v1/listings/${listingId}/availability`, { query: { from, to } }),
   insuranceOptions: async (listingId: number) => (await call<{ data: WbInsuranceOption[] }>('GET', `/v1/listings/${listingId}/insurance-options`)).data,
