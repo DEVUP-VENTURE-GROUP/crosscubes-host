@@ -123,6 +123,16 @@ router.get(
   }),
 );
 
+router.get(
+  '/bookings/:id/drivers',
+  authenticate,
+  validate({ params: bookingId }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.drivers({ userId: req.principal!.userId }, req.params.id));
+  }),
+);
+
 router.post(
   '/bookings/:id/cancel',
   authenticate,

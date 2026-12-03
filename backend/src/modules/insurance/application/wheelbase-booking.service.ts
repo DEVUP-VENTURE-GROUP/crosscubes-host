@@ -223,6 +223,40 @@ const splitName = (u: { name?: string; firstName?: string; lastName?: string }) 
 
 const OPEN_STATES = ['pending', 'active'] as const;
 
+// Wheelbase's driver verification states, in words a guest or a city can act on.
+const DRIVER_STATUS: Record<string, string> = {
+  driver_verified: 'Licence verified',
+  pending_invitation: 'Not started: the driver has not opened the verification invite yet',
+  waiting_on_renter: 'Waiting for the driver to finish verification',
+  under_review: 'Being reviewed by Wheelbase',
+  driver_failed: 'Verification failed',
+  not_verified: 'Not verified',
+};
+
+export interface TripDriver {
+  name: string;
+  isRenter: boolean;
+  cleared: boolean;
+  status: string;
+  label: string;
+  ageVerified: boolean;
+}
+
+/** Reads who may drive and stores whether all of them are cleared; a driver is cleared only at driver_verified. */
+async function readDrivers(reservationId: string, now = new Date()): Promise<TripDriver[]> {
+  const rows = await wheelbaseApi.drivers(Number(reservationId));
+  const drivers = rows.map((d) => ({
+    name: [d.first_name, d.last_name].filter(Boolean).join(' ').trim() || 'Driver',
+    isRenter: d.is_renter,
+    cleared: d.verification_status === 'driver_verified',
+    status: d.verification_status,
+    label: DRIVER_STATUS[d.verification_status] ?? d.verification_status.replace(/_/g, ' '),
+    ageVerified: d.age_verified,
+  }));
+  await WheelbaseReservationModel.updateOne({ _id: reservationId }, { $set: { driverCheck: { cleared: drivers.length > 0 && drivers.every((d) => d.cleared), checkedAt: now } } });
+  return drivers;
+}
+
 type WbTime = { value: string; display: string } | string | null | undefined;
 const timeText = (t: WbTime): string | null => (!t ? null : typeof t === 'string' ? t : t.display || t.value || null);
 
@@ -261,6 +295,7 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     state: r.state,
     checkoutOpen: r.state === 'pending' && isDraft(r.status),
     sameDay: isSameDay(r.period),
+    licenceCleared: r.driverCheck ? r.driverCheck.cleared : null,
     datesChanged: datesChanged(r),
     bookedStart: r.bookedPeriod ? r.bookedPeriod.start.toISOString().slice(0, 10) : null,
     bookedEnd: r.bookedPeriod ? r.bookedPeriod.end.toISOString().slice(0, 10) : null,
@@ -513,6 +548,8 @@ export const wheelbaseBookingService = {
           const money = extra.money ? { ...extra.money, ...(refunded !== undefined ? { refundedCents: refunded } : {}) } : undefined;
           await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
           if (isSameDay({ start: input.from, end: input.to })) await this.fixSameDay(r._id, now);
+          // Who may drive is only worth reading once the guest has submitted checkout.
+          if (!isDraft(input.status)) await readDrivers(r._id, now).catch((err: Error) => logger.warn({ reservationId: r._id, err: err.message }, 'wheelbase drivers read failed'));
         }
       } catch (err) {
         // A slow or failing Wheelbase never blocks the page; the scheduled read catches up.
@@ -555,6 +592,18 @@ export const wheelbaseBookingService = {
       return docs.generated.filter((d) => GUEST_DOCS.has(d.type) && /^https:\/\//.test(d.url)).map((d) => ({ type: d.type, label: GUEST_DOCS.get(d.type)!, url: d.url }));
     } catch (err) {
       return guestError(err, 'Your documents couldn’t be loaded. Please try again.');
+    }
+  },
+
+  /** Who may drive on the trip and whether Wheelbase has cleared each of them, for the guest who booked it or its city. */
+  async drivers(scope: { userId: string } | { hubId: string }, reservationId: string): Promise<TripDriver[]> {
+    assertConfigured();
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, ...scope }).select('_id').lean<{ _id: string }>();
+    if (!r) throw new NotFoundError('Booking');
+    try {
+      return await readDrivers(reservationId);
+    } catch (err) {
+      return guestError(err, 'Driver checks couldn’t be loaded. Please try again.');
     }
   },
 

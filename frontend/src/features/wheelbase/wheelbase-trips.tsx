@@ -99,6 +99,15 @@ export function WheelbaseTrips() {
                     Pickup and return are at the same time, which gives you no time with the car. {t.state === 'pending' ? 'Continue checkout and set your return to a later day.' : 'Contact us so we can fix your return date.'}
                   </p>
                 )}
+                {!t.checkoutOpen && (t.state === 'pending' || t.state === 'active') && t.licenceCleared != null && (
+                  t.licenceCleared ? (
+                    <p className="text-sm text-success">✓ Driver’s licence verified</p>
+                  ) : (
+                    <p className="rounded bg-warning/10 px-2 py-1 text-sm text-warning">
+                      Your driver’s licence isn’t verified yet. Finish the verification link in your Wheelbase email before pickup; the car can’t be handed over until it’s done.
+                    </p>
+                  )
+                )}
                 {t.datesChanged && !t.sameDay && t.bookedStart && t.bookedEnd && (
                   <p className="text-xs text-muted-foreground">
                     Dates changed in Wheelbase checkout: you picked {dateText(t.bookedStart)} → {dateText(t.bookedEnd)}.

@@ -237,6 +237,51 @@ async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, opts: Cal
   }
 }
 
+/**
+ * Calls one tool on Wheelbase's partner MCP endpoint. Some data (driver verification) is offered there and not in
+ * the REST API. The answer is the tool's JSON text; the response may arrive as a server-sent event.
+ */
+async function mcpTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  let renewed = false;
+  for (;;) {
+    const bearer = await currentToken();
+    let res: Response;
+    try {
+      res = await fetch(`${config.wheelbase.apiUrl}/mcp`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new ExternalServiceError(`Wheelbase API unreachable: ${(err as Error).message}`);
+    }
+    if (res.status === 401 && !renewed && canMint()) {
+      renewed = true;
+      token = '';
+      await mint();
+      continue;
+    }
+    const text = await res.text();
+    if (!res.ok) throw new WheelbaseApiError(res.status, text.slice(0, 300));
+    const line = text.split('\n').map((l) => l.replace(/^data:\s*/, '').trim()).filter((l) => l.startsWith('{')).pop();
+    const rpc = line ? (JSON.parse(line) as { result?: { content?: { text?: string }[]; isError?: boolean }; error?: { message?: string } }) : null;
+    const body = rpc?.result?.content?.[0]?.text;
+    if (!rpc || rpc.error || rpc.result?.isError || !body) throw new WheelbaseApiError(502, rpc?.error?.message ?? body?.slice(0, 300) ?? 'Unexpected answer from Wheelbase');
+    return JSON.parse(body) as T;
+  }
+}
+
+export interface WbDriver {
+  id: number;
+  first_name: string;
+  last_name: string;
+  is_renter: boolean;
+  verified: boolean;
+  verification_status: string;
+  age_verified: boolean;
+}
+
 const PAGE_SIZE = 150;
 
 export const wheelbaseApi = {
@@ -267,6 +312,7 @@ export const wheelbaseApi = {
     idempotencyKey: string,
   ) => call<WbBooking>('POST', '/v1/bookings', { body, idempotencyKey }),
   checkoutLink: (bookingId: number, type: 'booking' | 'payment') => call<{ type: string; url: string; expires_at: string }>('POST', `/v1/bookings/${bookingId}/links`, { body: { type } }),
+  drivers: async (bookingId: number) => (await mcpTool<{ data: WbDriver[] }>('get_booking_drivers', { booking_id: bookingId })).data,
   updateDates: (bookingId: number, body: { start_date?: string; end_date?: string }) => call<WbBooking>('PATCH', `/v1/bookings/${bookingId}`, { body }),
   transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>
     call<WbBooking>('POST', `/v1/bookings/${bookingId}/${action}`, { body }),

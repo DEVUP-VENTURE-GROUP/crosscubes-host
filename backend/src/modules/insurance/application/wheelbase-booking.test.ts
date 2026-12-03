@@ -15,6 +15,7 @@ const api = {
   documents: jest.fn(),
   payments: jest.fn(),
   updateDates: jest.fn(),
+  drivers: jest.fn(),
 };
 let configured = true;
 jest.mock('../infrastructure/wheelbase-api.client', () => {
@@ -79,6 +80,7 @@ beforeEach(async () => {
   // Unless a test says otherwise, single-booking and payment reads fail, as a slow Wheelbase would; the read must survive that.
   api.getBooking.mockRejectedValue(new WheelbaseApiError(503, 'not answered'));
   api.payments.mockResolvedValue([]);
+  api.drivers.mockRejectedValue(new WheelbaseApiError(503, 'not answered'));
   jest.restoreAllMocks();
   bookingCfg = {};
   risk = 'allow';
@@ -277,6 +279,38 @@ describe('same-day returns and dates changed in checkout', () => {
     await wheelbaseBookingService.syncBookings(NOW);
     const [t] = await wheelbaseBookingService.mine(guestId);
     expect(t).toMatchObject({ datesChanged: true, sameDay: false, bookedStart: S, bookedEnd: E, end: later });
+  });
+});
+
+describe('driver licence checks', () => {
+  const driver = (status: string, isRenter = true) => ({ id: 1, first_name: 'Ana', last_name: 'Perez', is_renter: isRenter, verified: status === 'driver_verified', verification_status: status, age_verified: true });
+
+  it('shows the city and the guest who may drive, and marks the trip cleared only when everyone is verified', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    api.drivers.mockResolvedValue([driver('driver_verified'), driver('waiting_on_renter', false)]);
+    const list = await wheelbaseBookingService.drivers({ hubId: 'hou' }, '17000001');
+    expect(list).toEqual([
+      expect.objectContaining({ isRenter: true, cleared: true, label: 'Licence verified' }),
+      expect.objectContaining({ isRenter: false, cleared: false, label: 'Waiting for the driver to finish verification' }),
+    ]);
+    expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ driverCheck: { cleared: false } });
+
+    api.drivers.mockResolvedValue([driver('driver_verified')]);
+    await wheelbaseBookingService.drivers({ userId: guestId }, '17000001');
+    expect((await wheelbaseBookingService.mine(guestId))[0]).toMatchObject({ licenceCleared: true });
+
+    await expect(wheelbaseBookingService.drivers({ hubId: 'dal' }, '17000001')).rejects.toThrow('not found');
+    await expect(wheelbaseBookingService.drivers({ userId: 'someone-else' }, '17000001')).rejects.toThrow('not found');
+  });
+
+  it('reads drivers when a submitted request is refreshed, never for an unfinished checkout', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'draft' }), booking({ id: 2, status: 'negotiating' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.getBooking.mockImplementation(async (id: number) => booking({ id, status: id === 1 ? 'draft' : 'negotiating', updated_at: '2026-12-01T14:55:00Z' }));
+    api.drivers.mockResolvedValue([driver('driver_verified')]);
+    await wheelbaseBookingService.refreshOpen({ hubId: 'hou' }, NOW);
+    expect(api.drivers).toHaveBeenCalledTimes(1);
+    expect(api.drivers).toHaveBeenCalledWith(2);
   });
 });
 

@@ -41,6 +41,8 @@ export interface WheelbaseReservationDoc {
   bookedPeriod?: { start: Date; end: Date };
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
   sameDayFixAt?: Date;
+  /** Whether every driver on the trip has passed Wheelbase's licence check, as last read. */
+  driverCheck?: { cleared: boolean; checkedAt: Date };
   /** Last time this one booking was re-read from Wheelbase on demand. */
   checkedAt?: Date;
   /** The CrossCubes Terms the guest accepted when booking here. */
@@ -74,6 +76,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
     listingName: String,
     acceptedTerms: { version: String, acceptedAt: Date, ip: String },
     checkedAt: Date,
+    driverCheck: { cleared: Boolean, checkedAt: Date },
     bookedPeriod: { start: Date, end: Date },
     sameDayFixAt: Date,
     money: {

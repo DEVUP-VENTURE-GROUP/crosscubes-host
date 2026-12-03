@@ -39,10 +39,22 @@ export interface MyHubWheelbaseBooking {
   listingName?: string;
   userId?: string;
   bookedPeriod?: { start: string; end: string };
+  driverCheck?: { cleared: boolean; checkedAt: string };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
 }
 
 export type WheelbaseAction = 'approve' | 'decline' | 'cancel';
+
+export interface TripDriver { name: string; isRenter: boolean; cleared: boolean; status: string; label: string; ageVerified: boolean }
+
+/** Who may drive on a booking and whether Wheelbase has cleared their licence, read when the hub opens the booking. */
+export const useWheelbaseBookingDrivers = (id: string | null) =>
+  useQuery({
+    queryKey: ['hub-wb-drivers', id],
+    queryFn: () => api.get<TripDriver[]>(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(id!)}/drivers`),
+    enabled: !!id,
+    staleTime: 30_000,
+  });
 
 /** A booking's papers from Wheelbase, read when the hub opens them. */
 export const useWheelbaseBookingDocuments = (id: string | null) =>

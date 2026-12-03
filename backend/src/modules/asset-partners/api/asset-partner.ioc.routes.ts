@@ -99,6 +99,16 @@ router.get(
   }),
 );
 
+// Who may drive and whether Wheelbase has cleared their licence, for the city's own bookings; checked before handover.
+router.get(
+  '/hub/wheelbase-bookings/:id/drivers',
+  validate({ params: z.object({ id: z.string().regex(/^\d{1,20}$/) }) }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.drivers({ hubId: req.principal!.hubId! }, req.params.id));
+  }),
+);
+
 // The city answers its own Wheelbase requests and cancels its own trips; Wheelbase emails the guest.
 router.post(
   '/hub/wheelbase-bookings/:id/:action',

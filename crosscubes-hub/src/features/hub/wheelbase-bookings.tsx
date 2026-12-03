@@ -11,7 +11,24 @@ import { ApiError } from '@/lib/api/types';
 import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
-import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+
+function BookingDrivers({ id }: { id: string }) {
+  const drivers = useWheelbaseBookingDrivers(id);
+  if (drivers.isLoading) return <Skeleton className="h-5 w-56" />;
+  if (drivers.isError) return <p className="text-xs text-destructive">{drivers.error instanceof ApiError ? drivers.error.message : 'Driver checks couldn’t be loaded.'}</p>;
+  if (!drivers.data?.length) return <p className="text-xs text-muted-foreground">No drivers on this booking yet.</p>;
+  return (
+    <ul className="space-y-0.5 text-xs">
+      {drivers.data.map((d, i) => (
+        <li key={i} className={d.cleared ? 'text-success' : 'text-warning'}>
+          {d.cleared ? '✓' : '!'} {d.name}{d.isRenter ? ' (renter)' : ''}: {d.label}{d.ageVerified ? '' : ' · age not verified'}
+        </li>
+      ))}
+      {drivers.data.some((d) => !d.cleared) && <li className="text-muted-foreground">Do not hand over the keys to anyone who isn’t verified.</li>}
+    </ul>
+  );
+}
 
 function BookingDocuments({ id }: { id: string }) {
   const docs = useWheelbaseBookingDocuments(id);
@@ -105,6 +122,9 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
                     {(b.state === 'pending' || b.state === 'active') && isSameDayTrip(b.period) && <Badge tone="destructive">Same-day return</Badge>}
                     {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
+                    {(b.state === 'active' || (b.state === 'pending' && !isDraft(b))) && b.driverCheck && (
+                      b.driverCheck.cleared ? <Badge tone="success">Licence verified</Badge> : <Badge tone="warning">Licence not verified</Badge>
+                    )}
                     {b.state === 'pending' && !isDraft(b) && (
                       <span className="flex gap-2">
                         <Button
@@ -124,10 +144,15 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     )}
                     {!isDraft(b) && (
                       <button type="button" className="text-xs font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === b._id} onClick={() => setOpenDocs((d) => (d === b._id ? null : b._id))}>
-                        Documents
+                        Drivers & documents
                       </button>
                     )}
-                    {openDocs === b._id && <div className="basis-full"><BookingDocuments id={b._id} /></div>}
+                    {openDocs === b._id && (
+                      <div className="basis-full space-y-2 rounded-md bg-muted/40 p-3">
+                        <BookingDrivers id={b._id} />
+                        <BookingDocuments id={b._id} />
+                      </div>
+                    )}
                   </li>
                 );
               })}

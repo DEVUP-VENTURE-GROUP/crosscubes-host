@@ -7,6 +7,7 @@ import { Tabs } from '@/components/ui/rows';
 import { HostCalendar } from '~/features/host/components/host-calendar';
 import { HubWheelbaseBookings } from '~/features/hub/wheelbase-bookings';
 import { useMyHubInsurance } from '~/features/hub/api';
+import { HandoverChecklist } from '~/features/hub/handover-checklist';
 
 type Tab = 'bookings' | 'calendar';
 
@@ -34,7 +35,14 @@ export default function HostTripsPage() {
         ]}
       />
 
-      {tab === 'calendar' ? <HostCalendar /> : <HubWheelbaseBookings carName={(id) => insurance.data?.cars.find((c) => c.id === id)?.name} />}
+      {tab === 'calendar' ? (
+        <HostCalendar />
+      ) : (
+        <>
+          <HandoverChecklist />
+          <HubWheelbaseBookings carName={(id) => insurance.data?.cars.find((c) => c.id === id)?.name} />
+        </>
+      )}
     </div>
   );
 }
