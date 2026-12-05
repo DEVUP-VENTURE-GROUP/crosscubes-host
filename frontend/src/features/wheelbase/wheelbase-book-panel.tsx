@@ -14,7 +14,7 @@ import { usePlatformConfig, leadMinutes, bookingsOpen } from '@/features/platfor
 import { TripDatesField } from '@/features/vehicles/components/trip-dates-field';
 import { accountApi } from '@/features/account/api';
 import { ContactStep } from '@/features/account/booking-readiness';
-import { wheelbaseApi, type TripChoice, type WbDeliveryAddress } from './api';
+import { wheelbaseApi, priceBeforeProtection, type TripChoice, type WbDeliveryAddress } from './api';
 
 const day = (iso: string) => (iso ? iso.slice(0, 10) : '');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -118,11 +118,10 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
 
   const err = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
   const q = quote.data;
-  // Wheelbase prices its default plan into a quote; the car's own lines and their tax are what stay the same whatever the guest picks at checkout.
   const carLines = q ? q.line_items.filter((l) => l.type !== 'service' && l.amount.value > 0) : [];
-  const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
   const carTax = carLines.reduce((sum, l) => sum + (l.tax_amount?.value ?? 0), 0);
-  const beforeProtection = q ? carLines.reduce((sum, l) => sum + l.amount.value, 0) - q.totals.discount.value + carTax : 0;
+  const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
+  const beforeProtection = q ? priceBeforeProtection(q) : 0;
   const minDays = q?.trip_details?.minimum_days ?? 0;
   const tooShort = !!q && minDays > 1 && q.dates.duration_nights < minDays;
 

@@ -10,6 +10,7 @@ import { authorize } from '../../../shared/middleware/authorize';
 import { validate } from '../../../shared/middleware/validate';
 import { sendSuccess, sendCreated } from '../../../shared/http/api-response';
 import { wheelbaseBookingService, type BookInput } from '../application/wheelbase-booking.service';
+import { wheelbaseExtensionService } from '../application/wheelbase-extension.service';
 
 const router = Router();
 
@@ -140,6 +141,44 @@ router.post(
   validate({ params: bookingId, body: z.object({ start: day, end: day }) }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, await wheelbaseBookingService.changeDates(req.principal!.userId, req.params.id, req.body));
+  }),
+);
+
+// More days on a confirmed trip: what the calendar allows, the price, and the extra-days booking or the ask to the city.
+router.get(
+  '/bookings/:id/extend',
+  authenticate,
+  validate({ params: bookingId }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseExtensionService.options(req.principal!.userId, req.params.id));
+  }),
+);
+router.get(
+  '/bookings/:id/extend/quote',
+  authenticate,
+  validate({ params: bookingId, query: z.object({ end: day }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseExtensionService.quote(req.principal!.userId, req.params.id, String(req.query.end)));
+  }),
+);
+router.post(
+  '/bookings/:id/extend',
+  authenticate,
+  bookLimiter,
+  validate({ params: bookingId, body: z.object({ end: day, acceptedTermsVersion: z.string().trim().max(40) }) }),
+  asyncHandler(async (req, res) => {
+    sendCreated(res, await wheelbaseExtensionService.request(req.principal!.userId, req.params.id, req.body, { ip: req.device?.ip }));
+  }),
+);
+router.delete(
+  '/bookings/:id/extend',
+  authenticate,
+  bookLimiter,
+  validate({ params: bookingId }),
+  asyncHandler(async (req, res) => {
+    await wheelbaseExtensionService.withdraw(req.principal!.userId, req.params.id);
+    sendSuccess(res, { withdrawn: true });
   }),
 );
 

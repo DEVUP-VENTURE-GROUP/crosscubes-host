@@ -45,7 +45,19 @@ export interface MyHubWheelbaseBooking {
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
   claim?: { status?: ClaimStatus; description?: string; deadline?: string; wheelbaseClaimNumber?: string; history?: { status: ClaimStatus; at: string; note?: string }[] };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
+  extendsId?: string;
+  extension?: { end: string; status: 'booked' | 'requested' | 'done' | 'declined' | 'cancelled'; via: 'booking' | 'hub'; note?: string; bookingId?: string };
 }
+
+/** The city answers a guest's extension it makes in Wheelbase: confirm it is done there, or decline. */
+export const useExtensionDecision = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; action: 'done' | 'decline'; note?: string }) =>
+      api.post<{ status: string }>(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(v.id)}/extension/${v.action}`, v.note ? { note: v.note } : {}),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['my-hub-wheelbase-bookings'] }),
+  });
+};
 
 export type WheelbaseAction = 'approve' | 'decline' | 'cancel';
 

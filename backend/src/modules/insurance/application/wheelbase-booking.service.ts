@@ -15,7 +15,7 @@ import { riskService, type RiskContextInput } from '../../risk/application/risk.
 import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbPayoutEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
-import { wheelbaseReservationService, reservationState, isDraft, isSameDay, isZeroHour, datesChanged } from './wheelbase-reservation.service';
+import { wheelbaseReservationService, reservationState, isDraft, isSameDay, isZeroHour, datesChanged, extensionBlocker } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -135,7 +135,7 @@ function assertTrip(start: string, end: string): void {
 }
 
 /** Turns a Wheelbase refusal into words a guest can act on; anything unexpected stays a generic upstream error. */
-function guestError(err: unknown, fallback: string): never {
+export function guestError(err: unknown, fallback: string): never {
   if (err instanceof WheelbaseApiError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403) {
     throw new ConflictError(err.upstreamMessage || fallback, 'WHEELBASE_REFUSED');
   }
@@ -342,6 +342,9 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     currency: r.currency,
     money: r.money ?? null,
     canPay: (OPEN_STATES as readonly string[]).includes(r.state) && (r.money?.balanceCents ?? 1) > 0,
+    extendsId: r.extendsId ?? null,
+    extension: r.extension ? { end: r.extension.end.toISOString().slice(0, 10), status: r.extension.status, via: r.extension.via, note: r.extension.note ?? null, bookingId: r.extension.bookingId ?? null } : null,
+    canExtend: !extensionBlocker(r),
   };
 }
 

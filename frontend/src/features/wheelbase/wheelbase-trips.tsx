@@ -10,7 +10,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api/types';
 import { cn } from '@/lib/utils/cn';
-import { wheelbaseApi, type WbTrip } from './api';
+import { usePlatformConfig } from '@/features/platform/config';
+import { wheelbaseApi, priceBeforeProtection, type WbTrip } from './api';
 
 const STATE: Record<WbTrip['state'], { label: string; tone: string; next: string }> = {
   pending: { label: 'Requested', tone: 'bg-warning/15 text-warning', next: 'Finish checkout on Wheelbase if you haven’t. Your trip confirms as soon as checkout is done.' },
@@ -66,11 +67,76 @@ function ChangeDates({ t, onDone }: { t: WbTrip; onDone: () => void }) {
   );
 }
 
+const EXTENSION_TEXT: Record<string, string> = {
+  booked: 'Extension placed. Finish its checkout to confirm the extra days.',
+  requested: 'Extension asked. Your city is extending it in Wheelbase; you pay the difference there.',
+  done: 'Trip extended.',
+  declined: 'Your extension wasn’t possible.',
+  cancelled: 'Extension withdrawn.',
+};
+
+/** More days on a confirmed trip, up to the car's next booking; paid and insured at Wheelbase checkout. */
+function ExtendTrip({ t, onDone }: { t: WbTrip; onDone: () => void }) {
+  const qc = useQueryClient();
+  const platform = usePlatformConfig();
+  const terms = platform.data?.legal;
+  const [end, setEnd] = useState('');
+  const [agreed, setAgreed] = useState(false);
+  const opts = useQuery({ queryKey: ['wb-extend', t.id], queryFn: () => wheelbaseApi.extendOptions(t.id), staleTime: 30_000 });
+  const latest = opts.data?.latestEnd ?? null;
+  const valid = !!latest && end > t.end && end <= latest;
+  const quote = useQuery({ queryKey: ['wb-extend-quote', t.id, end], queryFn: () => wheelbaseApi.extendQuote(t.id, end), enabled: valid });
+  const go = useMutation({
+    mutationFn: () => wheelbaseApi.extend(t.id, end, terms?.termsVersion ?? ''),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['wb-trips'] });
+      if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
+      else onDone();
+    },
+  });
+  const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: t.currency || 'USD' }).format(c / 100);
+
+  if (opts.isLoading) return <Skeleton className="h-10 w-full" />;
+  if (opts.isError) return <p className="text-sm text-destructive">{opts.error instanceof ApiError ? opts.error.message : 'The car’s calendar couldn’t be read. Please try again.'}</p>;
+  if (!opts.data?.canExtend || !latest) return <p className="text-sm text-muted-foreground">{opts.data?.reason ?? 'This trip can’t be extended.'}</p>;
+  return (
+    <form className="space-y-2 pt-1" onSubmit={(e) => { e.preventDefault(); if (valid && agreed) go.mutate(); }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted-foreground">New return</span>
+        <Input type="date" aria-label="New return date" min={new Date(Date.parse(`${t.end}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)} max={latest} value={end} onChange={(e) => setEnd(e.target.value)} className="h-9 w-40" />
+        <span className="text-xs text-muted-foreground">Latest {dateText(latest)}</span>
+      </div>
+      {valid && (
+        quote.isFetching ? <Skeleton className="h-5 w-56" />
+        : quote.isError ? <p className="text-sm text-destructive">{quote.error instanceof ApiError ? quote.error.message : 'The price couldn’t be worked out.'}</p>
+        : quote.data ? <p className="text-sm">Extra days: <span className="font-semibold">{usd(priceBeforeProtection(quote.data))}</span> before protection. You choose protection and pay on Wheelbase, like your first booking.</p>
+        : null
+      )}
+      {terms?.termsVersion && (
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+          <span>I agree to the <a href={terms.termsUrl} target="_blank" rel="noreferrer" className="underline">Terms &amp; Conditions</a>.</span>
+        </label>
+      )}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" loading={go.isPending} disabled={!valid || !agreed || quote.isFetching}>Extend and pay</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>Cancel</Button>
+      </div>
+      {go.isError && <p role="alert" className="text-sm text-destructive">{go.error instanceof ApiError ? go.error.message : 'Your extension couldn’t be placed. Please try again.'}</p>}
+    </form>
+  );
+}
+
 export function WheelbaseTrips() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [openDocs, setOpenDocs] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [extending, setExtending] = useState<string | null>(null);
+  const withdrawExt = useMutation({
+    mutationFn: (id: string) => wheelbaseApi.withdrawExtension(id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['wb-trips'] }),
+  });
   const cancel = useMutation({
     mutationFn: (v: { id: string; reason?: string }) => wheelbaseApi.cancel(v.id, v.reason),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['wb-trips'] }),
@@ -123,6 +189,15 @@ export function WheelbaseTrips() {
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>
+                {t.extendsId && <p className="text-xs text-muted-foreground">Extra days for booking #{t.extendsId}. You keep the car; no new pickup.</p>}
+                {t.extension && (
+                  <p className={cn('text-sm', t.extension.status === 'declined' ? 'text-destructive' : t.extension.status === 'done' ? 'text-success' : 'text-muted-foreground')}>
+                    {EXTENSION_TEXT[t.extension.status]} New return {dateText(t.extension.end)}.{t.extension.note ? ` ${t.extension.note}` : ''}
+                    {(t.extension.status === 'booked' || t.extension.status === 'requested') && (
+                      <button type="button" className="ml-2 font-medium text-muted-foreground underline-offset-2 hover:underline" disabled={withdrawExt.isPending} onClick={() => withdrawExt.mutate(t.id)}>Withdraw</button>
+                    )}
+                  </p>
+                )}
                 {t.zeroHour && (t.state === 'pending' || t.state === 'active') && (
                   <p className="rounded bg-warning/10 px-2 py-1 text-sm text-warning">
                     Your return time is at or before your pickup time, which gives you no time with the car. {t.state === 'pending' ? 'Continue checkout and set your return to a later day.' : 'Contact us so we can fix your return date.'}
@@ -163,6 +238,11 @@ export function WheelbaseTrips() {
                       Change dates
                     </button>
                   )}
+                  {t.canExtend && (
+                    <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" aria-expanded={extending === t.id} onClick={() => setExtending((e) => (e === t.id ? null : t.id))}>
+                      Extend trip
+                    </button>
+                  )}
                   {(t.state === 'pending' || t.state === 'active') && (
                     <button type="button" className="font-medium text-muted-foreground underline-offset-2 hover:underline" disabled={cancel.isPending} onClick={() => void askCancel(t)}>
                       {t.checkoutOpen ? 'Discard' : t.state === 'pending' ? 'Withdraw request' : 'Cancel trip'}
@@ -170,6 +250,8 @@ export function WheelbaseTrips() {
                   )}
                 </div>
                 {editing === t.id && <ChangeDates t={t} onDone={() => setEditing(null)} />}
+                {extending === t.id && <ExtendTrip t={t} onDone={() => setExtending(null)} />}
+                {withdrawExt.isError && withdrawExt.variables === t.id && <p role="alert" className="text-sm text-destructive">{withdrawExt.error instanceof ApiError ? withdrawExt.error.message : 'The extension couldn’t be withdrawn.'}</p>}
                 {openDocs === t.id && <TripDocuments id={t.id} />}
               </div>
               {t.canPay && (

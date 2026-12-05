@@ -11,7 +11,7 @@ import { ApiError } from '@/lib/api/types';
 import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, tripTimeIssue, tripHours, datesChangedInCheckout, depositLabel } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
-import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, CLAIM_LABEL, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+import { useExtensionDecision, useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, CLAIM_LABEL, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
 import { BookingClaim } from './booking-claim';
 
 function BookingDrivers({ id }: { id: string }) {
@@ -56,13 +56,34 @@ const COPY: Record<WheelbaseAction, { title: string; label: string; done: string
 };
 
 /** The city's Wheelbase bookings: the hub answers requests and cancels trips here. */
+const dayText = (d: string) => new Date(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+
 export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string) => string | undefined }) {
   const q = useMyHubWheelbaseBookings();
   const [openDocs, setOpenDocs] = useState<string | null>(null);
   const act = useWheelbaseBookingAction();
+  const ext = useExtensionDecision();
   const confirm = useConfirm();
   const toast = useToast();
   const waiting = q.data?.filter((b) => b.state === 'pending' && !isDraft(b)).length ?? 0;
+  const extensions = q.data?.filter((b) => b.extension?.status === 'requested').length ?? 0;
+
+  const answerExtension = async (b: MyHubWheelbaseBooking, action: 'done' | 'decline') => {
+    const until = b.extension ? dayText(b.extension.end) : '';
+    const { ok, reason } = await confirm(
+      action === 'done'
+        ? { title: 'Extended in Wheelbase?', description: `Change the return date to ${until} in the Wheelbase dashboard first (the guest pays the difference there). We then check Wheelbase and tell the guest.`, confirmLabel: 'Check and confirm', cancelLabel: 'Not yet' }
+        : { title: 'Decline this extension?', description: 'The guest returns the car on the original date. They are told at once.', confirmLabel: 'Decline extension', cancelLabel: 'Keep it', tone: 'destructive', reason: { label: 'Note to the guest (optional)' } },
+    );
+    if (!ok) return;
+    ext.mutate(
+      { id: b._id, action, note: reason?.trim() || undefined },
+      {
+        onSuccess: () => toast({ tone: 'success', title: action === 'done' ? 'Trip extended' : 'Extension declined', description: 'The guest has been told.' }),
+        onError: (e) => toast({ tone: 'error', title: 'Not done yet', description: e instanceof ApiError ? e.message : 'Try again in a moment.' }),
+      },
+    );
+  };
 
   const ask = async (b: MyHubWheelbaseBooking, action: WheelbaseAction) => {
     const c = COPY[action];
@@ -97,6 +118,11 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
         ) : (
           <>
             <p className="pb-2 text-sm text-muted-foreground">Guests book on CrossCubes and pay through Wheelbase, which insures every trip. Approved trips block the car’s dates and count in your monthly statement once they end.</p>
+            {extensions > 0 && (
+              <p role="status" className="pb-2 text-sm font-medium text-warning">
+                {extensions} guest{extensions === 1 ? ' wants' : 's want'} to extend their trip. Extend it in the Wheelbase dashboard, then confirm here.
+              </p>
+            )}
             {waiting > 0 && (
               <p role="status" className="pb-3 text-sm font-medium text-warning">
                 {waiting} request{waiting === 1 ? '' : 's'} waiting for your answer. Wheelbase lets unanswered requests expire.
@@ -124,6 +150,18 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
                     {(() => { const t = (b.state === 'pending' || b.state === 'active') ? tripTimeIssue(b) : null; return t ? <Badge tone={t.kind === 'zero' ? 'destructive' : 'warning'}>{t.text}</Badge> : null; })()}
                     {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
+                    {b.extendsId && <Badge tone="muted">Extra days for #{b.extendsId}: no handover</Badge>}
+                    {b.extension && b.extension.status !== 'cancelled' && (
+                      <Badge tone={b.extension.status === 'requested' ? 'warning' : b.extension.status === 'declined' ? 'muted' : 'success'}>
+                        {b.extension.status === 'requested' ? 'Extension asked' : b.extension.status === 'booked' ? 'Extension in checkout' : b.extension.status === 'done' ? 'Extended' : 'Extension declined'} to {dayText(b.extension.end)}
+                      </Badge>
+                    )}
+                    {b.extension?.status === 'requested' && (
+                      <span className="flex gap-2">
+                        <Button size="sm" loading={ext.isPending && ext.variables?.id === b._id && ext.variables.action === 'done'} onClick={() => void answerExtension(b, 'done')}>Done in Wheelbase</Button>
+                        <Button size="sm" variant="outline" disabled={ext.isPending && ext.variables?.id === b._id} onClick={() => void answerExtension(b, 'decline')}>Decline</Button>
+                      </span>
+                    )}
                     {(() => { const d = depositLabel(b.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : null; })()}
                     {b.claim?.status && b.claim.status !== 'closed' && (
                       <Badge tone={b.claim.status === 'reported' ? 'destructive' : 'warning'}>Claim: {CLAIM_LABEL[b.claim.status]}</Badge>

@@ -8,13 +8,21 @@ import { WheelbaseReservationModel, type ClaimStatus, type WheelbaseReservationD
 const FILE_WITHIN_MS = 48 * 3_600_000;
 const REMIND_BEFORE_MS = 24 * 3_600_000;
 
-async function tellHub(hubId: string | undefined, title: string, body: string, reservationId: string): Promise<void> {
+export async function tellHub(hubId: string | undefined, title: string, body: string, reservationId: string, templateKey = 'hub.wheelbase_claim'): Promise<void> {
   if (!hubId) return;
   const hub = await HubModel.findById(hubId).select('operatorUserId').lean<{ operatorUserId?: string }>();
   if (!hub?.operatorUserId) return;
   await notificationService
-    .send({ userId: hub.operatorUserId, templateKey: 'hub.wheelbase_claim', title, body, data: { reservationId }, priority: 'high', deepLink: '/ops/trips' })
-    .catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase claim notice failed'));
+    .send({ userId: hub.operatorUserId, templateKey, title, body, data: { reservationId }, priority: 'high', deepLink: '/ops/trips' })
+    .catch((err: Error) => logger.warn({ err: err.message, templateKey }, 'wheelbase hub notice failed'));
+}
+
+// An extended trip ends when the car comes back at the end of its last extension.
+async function returnedAt(r: Pick<WheelbaseReservationDoc, 'period' | 'extension'>): Promise<Date> {
+  const ext = r.extension;
+  if (ext?.status !== 'done') return new Date(r.period.end);
+  const later = ext.bookingId ? (await WheelbaseReservationModel.findById(ext.bookingId).select('period').lean<Pick<WheelbaseReservationDoc, 'period'>>())?.period.end : ext.end;
+  return new Date(Math.max(new Date(r.period.end).getTime(), later ? new Date(later).getTime() : 0));
 }
 
 const deadlineText = (d: Date) => d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' }) + ' Central';
@@ -28,7 +36,7 @@ export const wheelbaseClaimService = {
     if (r.state !== 'active' && r.state !== 'completed') throw new ConflictError('Damage can only be reported on a trip that went ahead.', 'NOT_A_TRIP');
     if (r.claim?.status && r.claim.status !== 'closed') throw new ConflictError('This trip already has an open claim.', 'CLAIM_OPEN');
     // Wheelbase counts from the trip's end, so reporting late never buys more time.
-    const deadline = new Date(new Date(r.period.end).getTime() + FILE_WITHIN_MS);
+    const deadline = new Date((await returnedAt(r)).getTime() + FILE_WITHIN_MS);
     const claim = { status: 'reported' as const, description, reportedAt: now, reportedBy: userId, deadline, history: [{ status: 'reported' as const, at: now, by: userId, note: description }] };
     await WheelbaseReservationModel.updateOne({ _id: reservationId }, { $set: { claim } });
     await tellHub(hubId, 'Damage reported: file the claim in Wheelbase', `Booking #${reservationId}. File the insurance claim in the Wheelbase dashboard by ${deadlineText(deadline)}, with the pickup and return photos.`, reservationId);

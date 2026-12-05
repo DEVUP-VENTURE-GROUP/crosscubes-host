@@ -6,6 +6,19 @@ export type WheelbaseReservationState = 'pending' | 'active' | 'completed' | 'ca
 
 export const CLAIM_STATUSES = ['reported', 'filed', 'with_guest_insurer', 'appraised', 'repaired', 'closed'] as const;
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+export const EXTENSION_STATUSES = ['booked', 'requested', 'done', 'declined', 'cancelled'] as const;
+export type ExtensionStatus = (typeof EXTENSION_STATUSES)[number];
+
+/** A guest's ask for more days on a confirmed trip: a second Wheelbase booking, or a change the hub makes in Wheelbase. */
+export interface TripExtension {
+  end: Date;
+  status: ExtensionStatus;
+  via: 'booking' | 'hub';
+  requestedAt: Date;
+  bookingId?: string;
+  note?: string;
+  decidedAt?: Date;
+}
 
 export interface WheelbaseMoney {
   subtotalCents: number;
@@ -50,6 +63,9 @@ export interface WheelbaseReservationDoc {
   bookedPeriod?: { start: Date; end: Date };
   /** When CrossCubes tried to approve this booking itself; tried once, then the hub answers. */
   instantTriedAt?: Date;
+  /** Set on the extra-days booking: the trip it extends. */
+  extendsId?: string;
+  extension?: TripExtension;
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
   sameDayFixAt?: Date;
   /**
@@ -117,6 +133,14 @@ const schema = new Schema<WheelbaseReservationDoc>(
     deposit: { status: String, amountCents: Number, claimedCents: Number, outstanding: Boolean, overdue: Boolean, daysHeld: Number, readAt: Date },
     bookedPeriod: { start: Date, end: Date },
     instantTriedAt: Date,
+    extendsId: { type: String, index: { sparse: true } },
+    extension: {
+      type: new Schema(
+        { end: Date, status: { type: String, enum: EXTENSION_STATUSES }, via: { type: String, enum: ['booking', 'hub'] }, requestedAt: Date, bookingId: String, note: String, decidedAt: Date },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     times: { start: String, end: String },
     mileage: { out: Number, in: Number, used: Number },
     sameDayFixAt: Date,

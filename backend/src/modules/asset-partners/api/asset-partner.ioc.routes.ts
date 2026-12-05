@@ -37,6 +37,7 @@ import { wheelbaseBookingService } from '../../insurance/application/wheelbase-b
 import { wheelbaseClaimService } from '../../insurance/application/wheelbase-claim.service';
 import { wheelbaseCalendarService } from '../../insurance/application/wheelbase-calendar.service';
 import { wheelbasePricingService, WEEKDAYS } from '../../insurance/application/wheelbase-pricing.service';
+import { wheelbaseExtensionService } from '../../insurance/application/wheelbase-extension.service';
 import { CLAIM_STATUSES } from '../../insurance/infrastructure/wheelbase-reservation.model';
 import { wheelbaseInsuranceService } from '../../insurance/application/wheelbase-insurance.service';
 
@@ -197,6 +198,15 @@ router.delete(
   validate({ params: carParam.extend({ ruleId: z.string().trim().regex(/^[\w-]{1,64}$/) }) }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, await wheelbasePricingService.remove(req.principal!.hubId!, req.params.vehicleId, req.params.ruleId));
+  }),
+);
+
+// The city answers a guest's extension it has to make in Wheelbase: confirm it's done there, or decline.
+router.post(
+  '/hub/wheelbase-bookings/:id/extension/:action',
+  validate({ params: z.object({ id: z.string().regex(/^\d{1,20}$/), action: z.enum(['done', 'decline']) }), body: z.object({ note: z.string().trim().max(500).optional() }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseExtensionService.decide(req.principal!.hubId!, req.params.id, req.params.action as 'done' | 'decline', req.body.note));
   }),
 );
 

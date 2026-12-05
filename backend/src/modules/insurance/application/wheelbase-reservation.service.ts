@@ -46,6 +46,7 @@ export interface ReservationExtra {
   userId?: string;
   terms?: { version: string; acceptedAt: Date; ip?: string };
   bookedPeriod?: { start: Date; end: Date };
+  extendsId?: string;
 }
 
 const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
@@ -57,6 +58,17 @@ export const isZeroHour = (r: { period: { start: Date | string; end: Date | stri
 /** The trip's dates in Wheelbase no longer match what the guest picked on CrossCubes. */
 export const datesChanged = (r: { bookedPeriod?: { start: Date | string; end: Date | string }; period: { start: Date | string; end: Date | string } }): boolean =>
   !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));
+
+export const OPEN_EXTENSION = ['booked', 'requested'] as const;
+export const extensionOpen = (e?: { status: string } | null): boolean => !!e && (OPEN_EXTENSION as readonly string[]).includes(e.status);
+/** Why a trip can't be extended now, or null when it can. */
+export function extensionBlocker(r: { state: string; period: { end: Date | string }; extension?: { status: string } | null }, now = new Date()): string | null {
+  if (r.state !== 'active') return 'Only a confirmed trip can be extended.';
+  // Until the end of the return day, so a guest can still ask on the day the car is due back.
+  if (now.getTime() > new Date(`${dayOf(r.period.end)}T23:59:59Z`).getTime()) return 'This trip has ended.';
+  if (extensionOpen(r.extension)) return 'You have already asked to extend this trip.';
+  return null;
+}
 
 export type AnalyticsPeriod = 'month' | '30d' | 'year' | 'all';
 
@@ -149,6 +161,7 @@ export const wheelbaseReservationService = {
           ...(extra.userId ? { userId: extra.userId } : {}),
           ...(extra.terms ? { acceptedTerms: extra.terms } : {}),
           ...(extra.bookedPeriod ? { bookedPeriod: extra.bookedPeriod } : {}),
+          ...(extra.extendsId ? { extendsId: extra.extendsId } : {}),
         },
       },
       { upsert: true },
@@ -170,8 +183,31 @@ export const wheelbaseReservationService = {
       const instant = !!(existing?.acceptedTerms || extra.terms) && (await platformConfigService.get()).insurance.instantBook;
       if (!instant) this.alertRequest({ _id: input.reservationId, hubId: vehicle?.hubId, listingName: extra.listingName, period: { start: input.from, end: input.to }, renterName: input.renterName }, vehicle, rentalId);
     }
+    await this.settleExtension(existing, input.reservationId, state, input.to, extra.extendsId, now);
     if (vehicle && fresh && state === 'active' && (!existing || existing.state === 'pending')) await this.tellCity(vehicle, input);
     return { reservationId: input.reservationId, state, linked: !!vehicle };
+  },
+
+  /** Closes a trip's extension when Wheelbase shows it happened: the extra-days booking confirmed, or the hub moved the return. */
+  async settleExtension(existing: WheelbaseReservationDoc | null, id: string, state: WheelbaseReservationState, to: Date, extendsId: string | undefined, now: Date): Promise<void> {
+    const ext = existing?.extension;
+    if (ext?.status === 'requested' && to.getTime() >= new Date(ext.end).getTime() - 12 * 3_600_000) {
+      await WheelbaseReservationModel.updateOne({ _id: id, 'extension.status': 'requested' }, { $set: { 'extension.status': 'done', 'extension.decidedAt': now, ...(existing?.bookedPeriod ? { 'bookedPeriod.end': to } : {}) } });
+      if (existing?.userId) await this.tellGuest(existing.userId, 'Your trip is extended', `Your new return date is ${dayOf(to)}.`, id);
+    }
+    const parent = existing?.extendsId ?? extendsId;
+    if (!parent || existing?.state === state) return;
+    if (state === 'active') {
+      await WheelbaseReservationModel.updateOne({ _id: parent, 'extension.bookingId': id, 'extension.status': 'booked' }, { $set: { 'extension.status': 'done', 'extension.decidedAt': now } });
+    } else if (state === 'cancelled') {
+      await WheelbaseReservationModel.updateOne({ _id: parent, 'extension.bookingId': id, 'extension.status': 'booked' }, { $set: { 'extension.status': 'cancelled', 'extension.decidedAt': now } });
+    }
+  },
+
+  async tellGuest(userId: string, title: string, body: string, reservationId: string): Promise<void> {
+    await notificationService
+      .send({ userId, templateKey: 'trip.wheelbase_extension', title, body, data: { reservationId }, priority: 'high', deepLink: '/bookings' })
+      .catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase guest notice failed'));
   },
 
   /** Tells the city a request is waiting for its answer. */

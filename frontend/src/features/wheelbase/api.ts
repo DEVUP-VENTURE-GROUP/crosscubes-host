@@ -85,7 +85,19 @@ export interface WbTrip {
   currency: string;
   money: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number } | null;
   canPay: boolean;
+  /** Set on an extra-days booking: the trip it extends. */
+  extendsId: string | null;
+  extension: { end: string; status: 'booked' | 'requested' | 'done' | 'declined' | 'cancelled'; via: 'booking' | 'hub'; note: string | null; bookingId: string | null } | null;
+  canExtend: boolean;
 }
+
+/** The car's own lines and their tax; Wheelbase prices its default plan into a quote, and protection is chosen at checkout. */
+export function priceBeforeProtection(q: WbQuote): number {
+  const carLines = q.line_items.filter((l) => l.type !== 'service' && l.amount.value > 0);
+  return carLines.reduce((sum, l) => sum + l.amount.value + (l.tax_amount?.value ?? 0), 0) - q.totals.discount.value;
+}
+
+export interface ExtendOptions { canExtend: boolean; reason: string | null; currentEnd: string; latestEnd: string | null }
 
 export interface TripChoice {
   vehicleId: string;
@@ -107,5 +119,9 @@ export const wheelbaseApi = {
   documents: (id: string) => api.get<{ type: string; label: string; url: string }[]>(`/wheelbase/bookings/${encodeURIComponent(id)}/documents`),
   changeDates: (id: string, start: string, end: string) => api.post<WbTrip | null>(`/wheelbase/bookings/${encodeURIComponent(id)}/dates`, { start, end }),
   cancel: (id: string, reason?: string) => api.post<{ state: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {}),
+  extendOptions: (id: string) => api.get<ExtendOptions>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend`),
+  extendQuote: (id: string, end: string) => api.get<WbQuote>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend/quote`, { end }),
+  extend: (id: string, end: string, acceptedTermsVersion: string) => api.post<{ mode: 'booking' | 'hub'; reservationId: string; checkoutUrl: string | null }>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend`, { end, acceptedTermsVersion }),
+  withdrawExtension: (id: string) => api.delete<{ withdrawn: true }>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend`),
   payLink: (id: string) => api.post<{ checkoutUrl: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/pay-link`),
 };
