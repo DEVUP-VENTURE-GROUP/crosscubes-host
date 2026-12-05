@@ -152,17 +152,23 @@ export default function HomePage() {
           </div>
 
           {trending.isLoading ? (
-            <div className="grid grid-cols-3 gap-2 sm:gap-6">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-40 rounded-lg sm:h-80" />
+            <div className="-mx-4 flex gap-3 overflow-hidden px-4 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-6 sm:px-0">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-80 w-[78%] shrink-0 rounded-lg sm:w-auto" />
               ))}
             </div>
           ) : trending.data && trending.data.length > 0 ? (
             <>
-              {/* Three cards to a row on every screen, continuing down the page. */}
-              <div className="grid grid-cols-3 gap-2 sm:gap-6">
-                {trending.data.map((v) => (
-                  <VehicleCard key={v._id} vehicle={v} compactOnPhone />
+              {/* Rows of three full-size cards: each row swipes sideways on phones, rows continue down; three per row from tablets up. */}
+              <div className="space-y-4 sm:grid sm:grid-cols-3 sm:gap-6 sm:space-y-0">
+                {Array.from({ length: Math.ceil(trending.data.length / 3) }, (_, row) => trending.data.slice(row * 3, row * 3 + 3)).map((three) => (
+                  <div key={three[0]._id} className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 hide-scrollbar sm:contents">
+                    {three.map((v) => (
+                      <div key={v._id} className="w-[78%] shrink-0 snap-start sm:w-auto">
+                        <VehicleCard vehicle={v} />
+                      </div>
+                    ))}
+                  </div>
                 ))}
               </div>
               <div>

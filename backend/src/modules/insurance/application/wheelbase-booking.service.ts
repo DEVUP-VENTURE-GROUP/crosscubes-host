@@ -131,9 +131,8 @@ async function moneyFlows(id: string, paid: boolean, known?: WheelbaseMoney): Pr
 
 const withFlows = (money: WheelbaseMoney | undefined, flows: MoneyFlows): WheelbaseMoney | undefined => {
   if (!money) return undefined;
-  const { entries: _entries, ...numbers } = flows;
   const out: WheelbaseMoney = { ...money };
-  for (const [k, v] of Object.entries(numbers)) if (v !== undefined) (out as unknown as Record<string, unknown>)[k] = v;
+  for (const [k, v] of Object.entries(flows)) if (k !== 'entries' && v !== undefined) (out as unknown as Record<string, unknown>)[k] = v;
   return out;
 };
 const entriesOf = (flows: MoneyFlows) => (flows.entries ? { moneyEntries: flows.entries } : {});
