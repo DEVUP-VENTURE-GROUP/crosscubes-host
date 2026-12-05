@@ -476,6 +476,7 @@ export interface WheelbaseReservationRow {
   listingName?: string;
   bookedPeriod?: { start: string; end: string };
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
+  claim?: { status?: string; deadline?: string; wheelbaseClaimNumber?: string };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
   sourceCreatedAt?: string;
   updatedAt: string;
@@ -502,6 +503,7 @@ export interface WheelbaseAnalytics {
   source: WheelbaseSource;
   totals: { requests: number; booked: number; grossCents: number; paidCents: number; payoutCents: number; refundedCents: number; onCrossCubes: number };
   deposits: { held: number; heldCents: number; overdue: number; claimedCents: number };
+  claims: { open: number; notFiled: number };
   byHub: { hubId: string | null; name: string; bookings: number; booked: number; grossCents: number; waiting: number }[];
   perDay: { day: string; count: number }[];
 }

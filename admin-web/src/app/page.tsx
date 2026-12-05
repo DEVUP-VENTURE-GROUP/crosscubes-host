@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2, Landmark, ShieldCheck } from 'lucide-react';
+import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2, Landmark, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -52,7 +52,7 @@ export default function AdminDashboard() {
   const w = wb.data;
   // Work to do is never hidden by the period or source chosen above.
   const waiting = wbAll.data?.byState.pending ?? 0;
-  const queue = data.hosts.pending + data.vehicles.pendingVerification + data.tickets.open + waiting;
+  const queue = data.hosts.pending + data.vehicles.pendingVerification + data.tickets.open + waiting + (wbAll.data?.claims.notFiled ?? 0);
   const STATE_LABEL: Record<string, string> = { checkout_open: 'Checkout not finished', pending: 'Requested', active: 'Booked', completed: 'Completed', cancelled: 'Cancelled' };
   const stateTotal = w ? Object.values(w.byState).reduce((a, b) => a + (b ?? 0), 0) : 0;
 
@@ -98,6 +98,7 @@ export default function AdminDashboard() {
           <StatTile tone={data.vehicles.pendingVerification ? 'warning' : 'default'} emphasis={data.vehicles.pendingVerification > 0} icon={<Car className="h-5 w-5" />} label="Vehicles to verify" value={data.vehicles.pendingVerification} href={adminPath('vehicles?verification=pending')} />
           <StatTile tone={waiting ? 'warning' : 'default'} emphasis={waiting > 0} icon={<Clock className="h-5 w-5" />} label="Requests waiting" value={waiting} sub="Answered by each city’s hub" href={adminPath('insurance')} />
  <StatTile tone={wbAll.data?.deposits.overdue ? 'warning' : 'default'} emphasis={(wbAll.data?.deposits.overdue ?? 0) > 0} icon={<ShieldCheck className="h-5 w-5" />} label="Deposits held" value={wbAll.data ? formatMoney({ amount: wbAll.data.deposits.heldCents, currency: cur }) : '…'} sub={wbAll.data ? `${wbAll.data.deposits.held} held · ${wbAll.data.deposits.overdue} overdue for release` : ''} href={adminPath('insurance')} />
+          <StatTile tone={wbAll.data?.claims.notFiled ? 'destructive' : 'default'} emphasis={(wbAll.data?.claims.notFiled ?? 0) > 0} icon={<ShieldAlert className="h-5 w-5" />} label="Open claims" value={wbAll.data?.claims.open ?? '…'} sub={wbAll.data ? `${wbAll.data.claims.notFiled} not filed in Wheelbase yet` : ''} href={adminPath('insurance')} />
           <StatTile icon={<Undo2 className="h-5 w-5" />} label="Refunded" value={w ? formatMoney({ amount: w.totals.refundedCents, currency: cur }) : '…'} sub="By Wheelbase, per cancellation policy" href={adminPath('insurance')} />
           <StatTile tone={data.tickets.open ? 'destructive' : 'default'} emphasis={data.tickets.open > 0} icon={<LifeBuoy className="h-5 w-5" />} label="Open tickets" value={data.tickets.open} href={adminPath('support')} />
         </div>

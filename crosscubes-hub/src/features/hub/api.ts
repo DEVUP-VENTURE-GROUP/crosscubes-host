@@ -41,10 +41,35 @@ export interface MyHubWheelbaseBooking {
   bookedPeriod?: { start: string; end: string };
   driverCheck?: { cleared: boolean; checkedAt: string };
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
+  claim?: { status?: ClaimStatus; description?: string; deadline?: string; wheelbaseClaimNumber?: string; history?: { status: ClaimStatus; at: string; note?: string }[] };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
 }
 
 export type WheelbaseAction = 'approve' | 'decline' | 'cancel';
+
+export type ClaimStatus = 'reported' | 'filed' | 'with_guest_insurer' | 'appraised' | 'repaired' | 'closed';
+export const CLAIM_LABEL: Record<ClaimStatus, string> = {
+  reported: 'Reported, not filed yet',
+  filed: 'Filed in Wheelbase',
+  with_guest_insurer: 'With the guest’s insurer',
+  appraised: 'Appraised',
+  repaired: 'Repaired',
+  closed: 'Closed',
+};
+
+/** Record damage on a trip, or move its claim along; the claim itself is filed in the Wheelbase dashboard. */
+export const useWheelbaseClaim = () => {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: ['my-hub-wheelbase-bookings'] });
+  return {
+    report: useMutation({ mutationFn: (v: { id: string; description: string }) => api.post(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(v.id)}/claim`, { description: v.description }), onSettled: done }),
+    update: useMutation({
+      mutationFn: (v: { id: string; status?: ClaimStatus; wheelbaseClaimNumber?: string; note?: string }) =>
+        api.patch(`/ioc/hub/wheelbase-bookings/${encodeURIComponent(v.id)}/claim`, { status: v.status, wheelbaseClaimNumber: v.wheelbaseClaimNumber, note: v.note }),
+      onSettled: done,
+    }),
+  };
+};
 
 export interface TripDriver { name: string; isRenter: boolean; cleared: boolean; status: string; label: string; ageVerified: boolean }
 

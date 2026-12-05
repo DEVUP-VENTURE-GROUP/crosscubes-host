@@ -11,7 +11,8 @@ import { ApiError } from '@/lib/api/types';
 import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, depositLabel } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
-import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, CLAIM_LABEL, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
+import { BookingClaim } from './booking-claim';
 
 function BookingDrivers({ id }: { id: string }) {
   const drivers = useWheelbaseBookingDrivers(id);
@@ -123,6 +124,9 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     {(b.state === 'pending' || b.state === 'active') && isSameDayTrip(b.period) && <Badge tone="destructive">Same-day return</Badge>}
                     {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
                     {(() => { const d = depositLabel(b.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : null; })()}
+                    {b.claim?.status && b.claim.status !== 'closed' && (
+                      <Badge tone={b.claim.status === 'reported' ? 'destructive' : 'warning'}>Claim: {CLAIM_LABEL[b.claim.status]}</Badge>
+                    )}
                     {(b.state === 'active' || (b.state === 'pending' && !isDraft(b))) && b.driverCheck && (
                       b.driverCheck.cleared ? <Badge tone="success">Licence verified</Badge> : <Badge tone="warning">Licence not verified</Badge>
                     )}
@@ -145,13 +149,14 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     )}
                     {!isDraft(b) && (
                       <button type="button" className="text-xs font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === b._id} onClick={() => setOpenDocs((d) => (d === b._id ? null : b._id))}>
-                        Drivers & documents
+                        Drivers, documents & damage
                       </button>
                     )}
                     {openDocs === b._id && (
                       <div className="basis-full space-y-2 rounded-md bg-muted/40 p-3">
                         <BookingDrivers id={b._id} />
                         <BookingDocuments id={b._id} />
+                        <BookingClaim b={b} />
                       </div>
                     )}
                   </li>

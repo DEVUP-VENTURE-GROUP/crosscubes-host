@@ -4,6 +4,9 @@ import { hubScoped } from '../../../shared/tenancy/hub-scoped.plugin';
 /** pending: a request not yet approved and paid; it holds no dates and counts toward no statement. */
 export type WheelbaseReservationState = 'pending' | 'active' | 'completed' | 'cancelled';
 
+export const CLAIM_STATUSES = ['reported', 'filed', 'with_guest_insurer', 'appraised', 'repaired', 'closed'] as const;
+export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+
 export interface WheelbaseMoney {
   subtotalCents: number;
   taxCents: number;
@@ -43,6 +46,20 @@ export interface WheelbaseReservationDoc {
   bookedPeriod?: { start: Date; end: Date };
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
   sameDayFixAt?: Date;
+  /**
+   * A damage claim on the trip, tracked here because Wheelbase's API cannot file or read claims. The claim itself is
+   * filed in the Wheelbase dashboard; this keeps the 48-hour deadline, the Wheelbase claim number and the status.
+   */
+  claim?: {
+    status: ClaimStatus;
+    description: string;
+    reportedAt: Date;
+    reportedBy: string;
+    deadline: Date;
+    wheelbaseClaimNumber?: string;
+    remindedAt?: Date;
+    history: { status: ClaimStatus; at: Date; by: string; note?: string }[];
+  };
   /** The trip's security deposit as Wheelbase reports it: held, released or claimed, and whether release is overdue. */
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean; daysHeld: number; readAt: Date };
   /** Whether every driver on the trip has passed Wheelbase's licence check, as last read. */
@@ -81,6 +98,16 @@ const schema = new Schema<WheelbaseReservationDoc>(
     acceptedTerms: { version: String, acceptedAt: Date, ip: String },
     checkedAt: Date,
     driverCheck: { cleared: Boolean, checkedAt: Date },
+    claim: {
+      status: { type: String, enum: CLAIM_STATUSES },
+      description: String,
+      reportedAt: Date,
+      reportedBy: String,
+      deadline: Date,
+      wheelbaseClaimNumber: String,
+      remindedAt: Date,
+      history: [{ _id: false, status: { type: String, enum: CLAIM_STATUSES }, at: Date, by: String, note: String }],
+    },
     deposit: { status: String, amountCents: Number, claimedCents: Number, outstanding: Boolean, overdue: Boolean, daysHeld: Number, readAt: Date },
     bookedPeriod: { start: Date, end: Date },
     sameDayFixAt: Date,

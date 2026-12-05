@@ -18,6 +18,7 @@ import { WheelbaseImportModel } from '../infrastructure/wheelbase-import.model';
 import { availabilityService, dayKeys } from '../../availability/application/availability.service';
 import { wheelbaseApi, wheelbaseApiConfigured } from '../infrastructure/wheelbase-api.client';
 import { wheelbaseBookingService } from './wheelbase-booking.service';
+import { wheelbaseClaimService } from './wheelbase-claim.service';
 
 const HOUR = 3_600_000;
 const CLAIM_MS = 10 * 60_000;
@@ -173,6 +174,7 @@ export const wheelbaseInsuranceService = {
         out.bookings = (await wheelbaseBookingService.syncBookings(now))?.bookings ?? null;
         // Deposits come from a separate report, so a failure there never holds back the bookings read.
         await wheelbaseBookingService.syncDeposits(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase deposits read failed'));
+        await wheelbaseClaimService.remindDue(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase claim reminders failed'));
       } catch (err) {
         out.bookings = null;
         logger.warn({ err: (err as Error).message }, 'wheelbase bookings read failed');

@@ -250,6 +250,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
           {isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>}
           {(r.state === 'pending' || r.state === 'active') && isSameDayTrip(r.period) && <Badge tone="destructive">Same-day return</Badge>}
           {datesChangedInCheckout(r) && <Badge tone="warning">Dates changed in checkout</Badge>}
+          {r.claim?.status && r.claim.status !== 'closed' && <Badge tone={r.claim.status === 'reported' ? 'destructive' : 'warning'}>Claim: {r.claim.status.replace(/_/g, ' ')}</Badge>}
         </span>
       ),
       sortValue: (r) => r.state,

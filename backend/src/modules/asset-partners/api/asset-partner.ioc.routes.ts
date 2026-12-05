@@ -34,6 +34,8 @@ import { hubService } from '../../hubs/application/hub.service';
 import { hubPayoutService } from '../../hubs/application/hub-payout.service';
 import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
 import { wheelbaseBookingService } from '../../insurance/application/wheelbase-booking.service';
+import { wheelbaseClaimService } from '../../insurance/application/wheelbase-claim.service';
+import { CLAIM_STATUSES } from '../../insurance/infrastructure/wheelbase-reservation.model';
 import { wheelbaseInsuranceService } from '../../insurance/application/wheelbase-insurance.service';
 
 const router = Router();
@@ -106,6 +108,30 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     sendSuccess(res, await wheelbaseBookingService.drivers({ hubId: req.principal!.hubId! }, req.params.id));
+  }),
+);
+
+// Damage on one of the city's trips: recorded here with its 48-hour filing deadline; the claim itself is filed in Wheelbase.
+router.post(
+  '/hub/wheelbase-bookings/:id/claim',
+  validate({ params: z.object({ id: z.string().regex(/^\d{1,20}$/) }), body: z.object({ description: z.string().trim().min(5).max(2000) }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseClaimService.report(req.principal!.hubId!, req.params.id, req.principal!.userId, req.body.description));
+  }),
+);
+
+router.patch(
+  '/hub/wheelbase-bookings/:id/claim',
+  validate({
+    params: z.object({ id: z.string().regex(/^\d{1,20}$/) }),
+    body: z.object({
+      status: z.enum(CLAIM_STATUSES).optional(),
+      wheelbaseClaimNumber: z.string().trim().min(1).max(60).optional(),
+      note: z.string().trim().max(1000).optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseClaimService.update(req.principal!.hubId!, req.params.id, req.principal!.userId, req.body));
   }),
 );
 

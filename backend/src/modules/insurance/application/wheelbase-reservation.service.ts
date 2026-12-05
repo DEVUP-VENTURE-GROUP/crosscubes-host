@@ -229,7 +229,7 @@ export const wheelbaseReservationService = {
     const sum = (field: string, when: unknown = true) => ({ $sum: { $cond: [when, { $ifNull: [field, 0] }, 0] } });
     const [r] = await WheelbaseReservationModel.aggregate<{
       byState: { _id: string; count: number }[];
-      totals: { booked: number; gross: number; paid: number; refunded: number; payout: number; onCrossCubes: number; requests: number; depositsHeld: number; depositsHeldCents: number; depositsOverdue: number; depositsClaimedCents: number }[];
+      totals: { booked: number; gross: number; paid: number; refunded: number; payout: number; onCrossCubes: number; requests: number; depositsHeld: number; depositsHeldCents: number; depositsOverdue: number; depositsClaimedCents: number; claimsOpen: number; claimsUnfiled: number }[];
       byHub: { _id: string | null; bookings: number; booked: number; gross: number; waiting: number }[];
       perDay: { _id: string; count: number }[];
     }>([
@@ -251,6 +251,8 @@ export const wheelbaseReservationService = {
                 depositsHeldCents: sum('$deposit.amountCents', { $eq: ['$deposit.outstanding', true] }),
                 depositsOverdue: { $sum: { $cond: [{ $eq: ['$deposit.overdue', true] }, 1, 0] } },
                 depositsClaimedCents: sum('$deposit.claimedCents'),
+                claimsOpen: { $sum: { $cond: [{ $and: [{ $gt: ['$claim.status', null] }, { $ne: ['$claim.status', 'closed'] }] }, 1, 0] } },
+                claimsUnfiled: { $sum: { $cond: [{ $eq: ['$claim.status', 'reported'] }, 1, 0] } },
                 onCrossCubes: { $sum: { $cond: [{ $and: [{ $not: ['$_draft'] }, { $gt: ['$userId', null] }] }, 1, 0] } },
                 requests: { $sum: { $cond: ['$_draft', 0, 1] } },
               },
@@ -278,13 +280,14 @@ export const wheelbaseReservationService = {
     ]).exec();
     const hubs = new Map((await HubModel.find({ _id: { $in: r.byHub.map((h) => h._id).filter(Boolean) } }).select('name code').lean<{ _id: string; name: string; code: string }[]>()).map((h) => [h._id, h]));
     const counts = new Map(r.perDay.map((d) => [d._id, d.count]));
-    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, payout: 0, onCrossCubes: 0, requests: 0, depositsHeld: 0, depositsHeldCents: 0, depositsOverdue: 0, depositsClaimedCents: 0 };
+    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, payout: 0, onCrossCubes: 0, requests: 0, depositsHeld: 0, depositsHeldCents: 0, depositsOverdue: 0, depositsClaimedCents: 0, claimsOpen: 0, claimsUnfiled: 0 };
     return {
       byState: Object.fromEntries(r.byState.map((s) => [s._id, s.count])) as Partial<Record<'checkout_open' | WheelbaseReservationState, number>>,
       period: opts.period ?? 'all',
       source: opts.source ?? 'all',
       totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, payoutCents: t.payout, refundedCents: t.refunded, onCrossCubes: t.onCrossCubes },
       deposits: { held: t.depositsHeld, heldCents: t.depositsHeldCents, overdue: t.depositsOverdue, claimedCents: t.depositsClaimedCents },
+      claims: { open: t.claimsOpen, notFiled: t.claimsUnfiled },
       byHub: r.byHub
         .map((h) => ({ hubId: h._id, name: (h._id && hubs.get(h._id)?.name) || 'No city', bookings: h.bookings, booked: h.booked, grossCents: h.gross, waiting: h.waiting }))
         .sort((a, b) => b.bookings - a.bookings),
