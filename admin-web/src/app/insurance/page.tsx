@@ -19,6 +19,7 @@ import { adminApi, type WheelbaseCarRow, type WheelbaseListingRow, type Wheelbas
 import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, tripTimeIssue, datesChangedInCheckout, depositLabel, type InsuranceStatus } from '@/features/insurance/labels';
 import { ApiError } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/utils/format';
+import { MoneyLedger } from './money-ledger';
 
 type Filter = 'attention' | InsuranceStatus | '';
 const FILTERS: { key: Filter; label: string }[] = [
@@ -225,6 +226,8 @@ export default function CarInsurancePage() {
       </div>
 
       {data && <WheelbaseBookings hubId={hubId} cars={data.cars} />}
+
+      <MoneyLedger />
 
       {data && <SettingsCard data={data} />}
     </div>

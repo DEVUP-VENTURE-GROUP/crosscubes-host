@@ -5,6 +5,7 @@ import { validate } from '../../../shared/middleware/validate';
 import { asyncHandler } from '../../../shared/middleware/async-handler';
 import { sendSuccess } from '../../../shared/http/api-response';
 import { wheelbaseReservationService } from '../application/wheelbase-reservation.service';
+import { wheelbaseLedgerService } from '../application/wheelbase-ledger.service';
 import { wheelbaseInsuranceService } from '../application/wheelbase-insurance.service';
 
 const router = Router();
@@ -39,6 +40,17 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     sendSuccess(res, await wheelbaseReservationService.analytics({ period: req.query.period as 'month' | '30d' | 'year' | 'all' | undefined, source: req.query.source as 'all' | 'crosscubes' | undefined }));
+  }),
+);
+
+/** Every charge, refund, payout and fee on the Wheelbase account for a date range, for HQ. */
+router.get(
+  '/insurance/wheelbase/ledger',
+  authorize('analytics:read'),
+  validate({ query: z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }) }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseLedgerService.ledger(String(req.query.from), String(req.query.to)));
   }),
 );
 

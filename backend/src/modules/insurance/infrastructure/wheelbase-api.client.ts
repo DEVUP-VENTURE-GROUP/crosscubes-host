@@ -159,6 +159,20 @@ export interface WbBookingReportRow {
   usage?: { mileage_out?: number; mileage_in?: number; mileage_used?: number };
 }
 
+export interface WbTransaction {
+  id: number;
+  category: string;
+  type: string;
+  display_type: string;
+  status: string;
+  amount: Money;
+  refunded?: Money;
+  fees?: Record<string, Money>;
+  method?: { kind?: string; brand?: string } | null;
+  dates?: { created?: string; charged?: string | null; expected_deposit_date?: string | null; deposited_at?: string | null };
+  booking?: { id: number } | null;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -365,6 +379,16 @@ export const wheelbaseApi = {
     const out: WbBookingReportRow[] = [];
     for (let page = 1; page <= maxPages; page++) {
       const r = await call<{ data: WbBookingReportRow[] }>('GET', '/v1/reports/bookings', { query: { trip_start_from: tripStartFrom, page, page_size: 100 } });
+      out.push(...r.data);
+      if (r.data.length < 100) break;
+    }
+    return out;
+  },
+  /** The account's money ledger for a date window; needs Reports. Capped so one month can never run away. */
+  async transactions(from: string, to: string, maxPages = 10): Promise<WbTransaction[]> {
+    const out: WbTransaction[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await call<{ data: WbTransaction[] }>('GET', '/v1/reports/transactions', { query: { created_from: from, created_to: to, page, page_size: 100 } });
       out.push(...r.data);
       if (r.data.length < 100) break;
     }

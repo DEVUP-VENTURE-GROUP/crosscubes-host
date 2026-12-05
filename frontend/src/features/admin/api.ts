@@ -498,6 +498,15 @@ export interface WheelbaseOverview {
 export type WheelbasePeriod = 'month' | '30d' | 'year' | 'all';
 export type WheelbaseSource = 'all' | 'crosscubes';
 
+export interface WheelbaseLedger {
+  from: string;
+  to: string;
+  lines: { id: number; date: string; bookingId: string | null; category: string; type: string; status: string; amountCents: number; refundedCents: number; feesCents: number; method: string; depositedAt: string | null }[];
+  totals: Record<string, number>;
+  feesCents: number;
+  capped: boolean;
+}
+
 /** HQ analytics over every Wheelbase booking. */
 export interface WheelbaseAnalytics {
   byState: Partial<Record<'checkout_open' | 'pending' | 'active' | 'completed' | 'cancelled', number>>;
@@ -511,6 +520,7 @@ export interface WheelbaseAnalytics {
 }
 
 export const adminApi = {
+  wheelbaseLedger: (from: string, to: string) => api.get<WheelbaseLedger>('/admin/insurance/wheelbase/ledger', { from, to }),
   wheelbaseAnalytics: (period: WheelbasePeriod = 'all', source: WheelbaseSource = 'all') => api.get<WheelbaseAnalytics>('/admin/insurance/wheelbase/analytics', { period, source }),
   nav: () => api.get<AdminNavItem[]>('/admin/nav'),
   metrics: () => api.get<AdminMetrics>('/admin/metrics'),
