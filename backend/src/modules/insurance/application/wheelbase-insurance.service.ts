@@ -24,6 +24,7 @@ const HOUR = 3_600_000;
 const CLAIM_MS = 10 * 60_000;
 const MAX_SKIPPED = 50;
 const CALENDAR_CONCURRENCY = 4;
+const FLEET_EVERY_MS = 60 * 60_000;
 /** Availability rows owned by the Wheelbase calendar copy, kept apart from the rows each booking holds. */
 export const CALENDAR_REF = 'wheelbase:calendar';
 /** Our own state for a listing gone from the account past the grace window; Wheelbase never sends it. */
@@ -170,6 +171,7 @@ export const wheelbaseInsuranceService = {
     if (cfg.importListings) await this.importNew(listings, now, out);
     if (wheelbaseApiConfigured()) {
       await this.syncCalendars(now, cfg.calendarDays, out);
+      await this.syncFleet(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase fleet read failed'));
       try {
         out.bookings = (await wheelbaseBookingService.syncBookings(now))?.bookings ?? null;
         // Deposits come from a separate report, so a failure there never holds back the bookings read.
@@ -244,6 +246,22 @@ export const wheelbaseInsuranceService = {
     await Promise.all(Array.from({ length: Math.min(CALENDAR_CONCURRENCY, cars.length) }, worker));
   },
 
+  /** Reads the whole fleet, unpublished cars included, so HQ sees which Wheelbase cars aren't for sale and why. */
+  async syncFleet(now: Date): Promise<void> {
+    const state = await WheelbaseSyncStateModel.findById('wheelbase').select('fleet.at').lean<WheelbaseSyncStateDoc>();
+    if (state?.fleet?.at && now.getTime() - new Date(state.fleet.at).getTime() < FLEET_EVERY_MS) return;
+    const fleet = (await wheelbaseApi.vehiclesReport()).filter((v) => v.status !== 'archived');
+    const unpublished = fleet.filter((v) => v.status !== 'published');
+    await saveState({
+      fleet: {
+        at: now,
+        total: fleet.length,
+        published: fleet.length - unpublished.length,
+        unpublished: unpublished.slice(0, MAX_SKIPPED).map((v) => ({ id: v.id, name: v.name, location: v.location?.name, days: v.days_unpublished })),
+      },
+    });
+  },
+
   /** Copies one car's taken days from Wheelbase; the Partner API reads the booking source of truth, turnaround days included. */
   async refreshCarCalendar(vehicleId: string, rentalId: number, from: string, to: string): Promise<void> {
     const ranges = (await wheelbaseApi.availability(rentalId, from, to)).unavailable.map((u) => ({ from: u.start_date.slice(0, 10), to: u.end_date.slice(0, 10) }));
@@ -298,7 +316,7 @@ export const wheelbaseInsuranceService = {
         staleAlertHours: cfg.staleAlertHours,
       },
       apiConfigured: wheelbaseApiConfigured(),
-      sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, lastResult: sync.lastResult } : null,
+      sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, lastResult: sync.lastResult, fleet: sync.fleet ?? null } : null,
       error,
       listings: listings.map((l) => ({ id: l.id, name: l.name, year: l.year, make: l.make, model: l.model, insuranceState: l.insuranceState, planLabel: l.planLabel, minRenterAge: l.minRenterAge })),
       cars: cars.map((c) => {

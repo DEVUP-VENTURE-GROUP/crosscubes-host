@@ -14,6 +14,8 @@ export interface WheelbaseSyncStateDoc {
   lastBookingsFullAt?: Date;
   /** First read of the booking report over all time; later reads cover recent trips only. */
   lastDetailsFullAt?: Date;
+  /** The dealer's whole fleet from the vehicles report, read at most hourly; unpublished cars can't be sold here. */
+  fleet?: { at: Date; total: number; published: number; unpublished: { id: number; name: string; location?: string; days?: number }[] };
 }
 
 const schema = new Schema<WheelbaseSyncStateDoc>(
@@ -30,6 +32,12 @@ const schema = new Schema<WheelbaseSyncStateDoc>(
     staleAlertedAt: Date,
     lastBookingsFullAt: Date,
     lastDetailsFullAt: Date,
+    fleet: {
+      at: Date,
+      total: Number,
+      published: Number,
+      unpublished: [{ _id: false, id: Number, name: String, location: String, days: Number }],
+    },
   },
   { collection: 'wheelbase_sync_state', versionKey: false },
 );

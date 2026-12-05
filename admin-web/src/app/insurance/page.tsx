@@ -329,6 +329,19 @@ function SyncStatus({ data, onSync, syncing }: { data: WheelbaseOverview; onSync
                   </ul>
                 </details>
               )}
+              {data.sync?.fleet && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer font-medium">
+                    Wheelbase fleet: {data.sync.fleet.total} cars, {data.sync.fleet.published} for sale{data.sync.fleet.unpublished.length ? `, ${data.sync.fleet.unpublished.length} not published` : ''}
+                  </summary>
+                  <p className="mt-1 text-muted-foreground">Only cars published in Wheelbase can be sold on CrossCubes. To sell one below, publish it in the Wheelbase dashboard; it is added here on the next read. Read {formatDateTime(data.sync.fleet.at)}.</p>
+                  {!!data.sync.fleet.unpublished.length && (
+                    <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                      {data.sync.fleet.unpublished.map((v) => <li key={v.id}>{v.name} #{v.id}{v.location ? ` · ${v.location}` : ''}{v.days ? ` · unpublished ${v.days} days` : ''}</li>)}
+                    </ul>
+                  )}
+                </details>
+              )}
             </>
           )}
         </div>
