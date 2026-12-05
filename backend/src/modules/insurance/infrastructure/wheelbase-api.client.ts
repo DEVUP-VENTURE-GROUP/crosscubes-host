@@ -152,6 +152,35 @@ export interface WbCalendarBlock {
   reason?: string;
 }
 
+export interface WbPricingRule {
+  id: string | number;
+  kind: 'price' | 'min_stay';
+  dates?: { from?: string; to?: string } | null;
+  days_of_week?: string[] | null;
+  price?: { mode?: 'set' | 'amount' | 'percent'; amount?: number | { value?: number }; percent?: number } | null;
+  min_nights?: number | null;
+  active?: boolean;
+  description?: string | null;
+}
+
+export interface WbPricingRuleInput {
+  listing_id: number;
+  kind: 'price' | 'min_stay';
+  dates?: { from: string; to: string };
+  days_of_week?: string[];
+  price?: { mode: 'set' | 'percent'; amount?: number; percent?: number };
+  min_nights?: number;
+  description?: string;
+}
+
+export interface WbFleetVehicle {
+  id: number;
+  name: string;
+  status: string;
+  days_unpublished?: number;
+  location?: { id: number; name: string } | null;
+}
+
 export interface WbBookingReportRow {
   id: number;
   renter?: { email?: string };
@@ -374,6 +403,19 @@ export const wheelbaseApi = {
   calendarBlocks: async (listingId: number) => (await mcpTool<{ data: WbCalendarBlock[] }>('list_calendar_blocks', { listing_id: listingId })).data,
   createCalendarBlock: (listingId: number, from: string, to: string, reason: string) => mcpTool<unknown>('create_calendar_block', { listing_id: listingId, from, to, reason }),
   deleteCalendarBlock: (listingId: number, blockId: number) => mcpTool<unknown>('delete_calendar_block', { listing_id: listingId, block_id: blockId }),
+  pricingRules: async (listingId: number) => (await mcpTool<{ data: WbPricingRule[] }>('list_pricing_rules', { listing_id: listingId, page_size: 100 })).data,
+  createPricingRule: (input: WbPricingRuleInput) => mcpTool<unknown>('create_pricing_rule', { ...input }),
+  deletePricingRule: (ruleId: string) => mcpTool<unknown>('delete_pricing_rule', { rule_id: ruleId }),
+  /** Every car in the dealer's fleet, unpublished ones included; search only sees published listings. */
+  async vehiclesReport(maxPages = 5): Promise<WbFleetVehicle[]> {
+    const out: WbFleetVehicle[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await mcpTool<{ data: WbFleetVehicle[] }>('vehicles_report', { page, page_size: 200 });
+      out.push(...r.data);
+      if (r.data.length < 200) break;
+    }
+    return out;
+  },
   /** Booking report rows for trips starting on or after a day: times, mileage and the renter's email. Needs Reports. */
   async bookingReport(tripStartFrom: string, maxPages = 30): Promise<WbBookingReportRow[]> {
     const out: WbBookingReportRow[] = [];

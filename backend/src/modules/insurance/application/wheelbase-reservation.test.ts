@@ -27,7 +27,7 @@ beforeEach(async () => {
 
 const day = (d: string) => new Date(`${d}T12:00:00Z`);
 type Over = Partial<Omit<WheelbaseReservationInput, 'from' | 'to' | 'updatedAt'>> & { from?: string; to?: string; updatedAt?: string; amount?: number };
-const body = ({ from = '2026-12-01', to = '2026-12-04', updatedAt, amount, ...over }: Over = {}): WheelbaseReservationInput => ({
+const body = ({ from = '2026-12-01', to = '2026-12-04', updatedAt, amount: _amount, ...over }: Over = {}): WheelbaseReservationInput => ({
   reservationId: '9001', rentalId: '504956', status: 'approved', renterName: 'Ana P', from: day(from), to: day(to), ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}), ...over,
 });
 const paid = (cents: number) => ({ money: { subtotalCents: cents, taxCents: 0, depositCents: 0, totalCents: cents } });

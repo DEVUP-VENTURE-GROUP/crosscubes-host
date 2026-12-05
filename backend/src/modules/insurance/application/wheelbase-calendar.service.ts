@@ -9,16 +9,16 @@ const MAX_BLOCK_DAYS = 366;
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The city's own car, linked to Wheelbase; anything else reads as not found. */
-async function cityCar(hubId: string, vehicleId: string): Promise<{ _id: string; rentalId: number }> {
+export async function cityCar(hubId: string, vehicleId: string): Promise<{ _id: string; rentalId: number }> {
   const car = await VehicleModel.findOne({ _id: vehicleId, hubId, deletedAt: null, 'wheelbase.rentalId': { $exists: true } }).select('_id wheelbase.rentalId').lean<{ _id: string; wheelbase: { rentalId: number } }>();
   if (!car) throw new NotFoundError('Vehicle');
   return { _id: car._id, rentalId: car.wheelbase.rentalId };
 }
 
 /** Wheelbase refusing for lack of permission means the server is still on the older key. */
-function blockError(err: unknown): never {
+export function wheelbaseWriteError(err: unknown, action = 'Blocking dates'): never {
   if (err instanceof WheelbaseApiError && (err.status === 403 || /scope|permission/i.test(err.upstreamMessage))) {
-    throw new ConflictError('Blocking dates needs the newer Wheelbase key (with Listings write) on the server.', 'WHEELBASE_KEY_SCOPE');
+    throw new ConflictError(`${action} needs the newer Wheelbase key (with Listings write) on the server.`, 'WHEELBASE_KEY_SCOPE');
   }
   if (err instanceof WheelbaseApiError) throw new ConflictError(err.upstreamMessage || 'Wheelbase refused the change.', 'WHEELBASE_REFUSED');
   throw err instanceof Error ? err : new ExternalServiceError('Wheelbase could not be reached.');
@@ -32,7 +32,7 @@ export const wheelbaseCalendarService = {
       const rows = await wheelbaseApi.calendarBlocks(car.rentalId);
       return rows.map((b) => ({ id: b.id, from: (b.from ?? b.start_date ?? '').slice(0, 10), to: (b.to ?? b.end_date ?? '').slice(0, 10), reason: b.reason ?? '' }));
     } catch (err) {
-      return blockError(err);
+      return wheelbaseWriteError(err);
     }
   },
 
@@ -55,7 +55,7 @@ export const wheelbaseCalendarService = {
     try {
       await wheelbaseApi.createCalendarBlock(car.rentalId, input.from, input.to, input.reason);
     } catch (err) {
-      blockError(err);
+      wheelbaseWriteError(err);
     }
     await this.refresh(car);
     return this.list(hubId, vehicleId);
@@ -66,7 +66,7 @@ export const wheelbaseCalendarService = {
     try {
       await wheelbaseApi.deleteCalendarBlock(car.rentalId, blockId);
     } catch (err) {
-      blockError(err);
+      wheelbaseWriteError(err);
     }
     await this.refresh(car);
     return this.list(hubId, vehicleId);

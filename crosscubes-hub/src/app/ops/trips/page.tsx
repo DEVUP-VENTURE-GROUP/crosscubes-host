@@ -9,8 +9,9 @@ import { HubWheelbaseBookings } from '~/features/hub/wheelbase-bookings';
 import { useMyHubInsurance } from '~/features/hub/api';
 import { HandoverChecklist } from '~/features/hub/handover-checklist';
 import { CarBlocks } from '~/features/hub/car-blocks';
+import { PriceRules } from '~/features/hub/price-rules';
 
-type Tab = 'bookings' | 'calendar';
+type Tab = 'bookings' | 'calendar' | 'prices';
 
 /** The city's trips: every Wheelbase booking and request, answered here, and the cars' calendar. */
 export default function HostTripsPage() {
@@ -33,10 +34,13 @@ export default function HostTripsPage() {
         tabs={[
           { key: 'bookings', label: 'Bookings' },
           { key: 'calendar', label: 'Calendar' },
+          { key: 'prices', label: 'Prices' },
         ]}
       />
 
-      {tab === 'calendar' ? (
+      {tab === 'prices' ? (
+        <PriceRules />
+      ) : tab === 'calendar' ? (
         <>
           <CarBlocks />
           <HostCalendar />

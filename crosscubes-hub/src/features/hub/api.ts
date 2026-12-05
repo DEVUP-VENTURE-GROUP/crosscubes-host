@@ -98,6 +98,45 @@ export const useCarBlocks = (vehicleId: string | null) => {
   };
 };
 
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+export interface PriceRule {
+  id: string;
+  kind: 'price' | 'min_stay';
+  from: string | null;
+  to: string | null;
+  days: string[];
+  mode: 'set' | 'amount' | 'percent' | null;
+  amountCents: number | null;
+  percent: number | null;
+  minNights: number | null;
+  active: boolean;
+  label: string;
+}
+export interface PriceRuleInput {
+  kind: 'price' | 'min_stay';
+  from?: string;
+  to?: string;
+  days?: Weekday[];
+  mode?: 'set' | 'percent';
+  amountCents?: number;
+  percent?: number;
+  minNights?: number;
+  label?: string;
+}
+
+/** Price and minimum-stay rules on one of the city's cars, kept in Wheelbase and used by every quote. */
+export const usePriceRules = (vehicleId: string | null) => {
+  const qc = useQueryClient();
+  const key = ['hub-price-rules', vehicleId];
+  const set = (rows: PriceRule[]) => qc.setQueryData(key, rows);
+  const base = () => `/ioc/hub/cars/${encodeURIComponent(vehicleId!)}/price-rules`;
+  return {
+    list: useQuery({ queryKey: key, queryFn: () => api.get<PriceRule[]>(base()), enabled: !!vehicleId }),
+    add: useMutation({ mutationFn: (v: PriceRuleInput) => api.post<PriceRule[]>(base(), v), onSuccess: set }),
+    remove: useMutation({ mutationFn: (id: string) => api.delete<PriceRule[]>(`${base()}/${encodeURIComponent(id)}`), onSuccess: set }),
+  };
+};
+
 /** A booking's papers from Wheelbase, read when the hub opens them. */
 export const useWheelbaseBookingDocuments = (id: string | null) =>
   useQuery({

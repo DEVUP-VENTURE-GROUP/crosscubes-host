@@ -36,6 +36,7 @@ import { wheelbaseReservationService } from '../../insurance/application/wheelba
 import { wheelbaseBookingService } from '../../insurance/application/wheelbase-booking.service';
 import { wheelbaseClaimService } from '../../insurance/application/wheelbase-claim.service';
 import { wheelbaseCalendarService } from '../../insurance/application/wheelbase-calendar.service';
+import { wheelbasePricingService, WEEKDAYS } from '../../insurance/application/wheelbase-pricing.service';
 import { CLAIM_STATUSES } from '../../insurance/infrastructure/wheelbase-reservation.model';
 import { wheelbaseInsuranceService } from '../../insurance/application/wheelbase-insurance.service';
 
@@ -158,6 +159,44 @@ router.delete(
   validate({ params: carParam.extend({ blockId: z.coerce.number().int().positive() }) }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, await wheelbaseCalendarService.remove(req.principal!.hubId!, req.params.vehicleId, Number(req.params.blockId)));
+  }),
+);
+
+// Price and minimum-stay rules on the city's cars, live in Wheelbase for every quote and checkout.
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+router.get(
+  '/hub/cars/:vehicleId/price-rules',
+  validate({ params: carParam }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbasePricingService.list(req.principal!.hubId!, req.params.vehicleId));
+  }),
+);
+router.post(
+  '/hub/cars/:vehicleId/price-rules',
+  validate({
+    params: carParam,
+    body: z.object({
+      kind: z.enum(['price', 'min_stay']),
+      from: day.optional(),
+      to: day.optional(),
+      days: z.array(z.enum(WEEKDAYS)).max(7).optional(),
+      mode: z.enum(['set', 'percent']).optional(),
+      amountCents: z.number().int().optional(),
+      percent: z.number().int().optional(),
+      minNights: z.number().int().optional(),
+      label: z.string().trim().max(120).optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbasePricingService.create(req.principal!.hubId!, req.params.vehicleId, req.body));
+  }),
+);
+router.delete(
+  '/hub/cars/:vehicleId/price-rules/:ruleId',
+  validate({ params: carParam.extend({ ruleId: z.string().trim().regex(/^[\w-]{1,64}$/) }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbasePricingService.remove(req.principal!.hubId!, req.params.vehicleId, req.params.ruleId));
   }),
 );
 
