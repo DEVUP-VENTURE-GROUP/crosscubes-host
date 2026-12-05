@@ -180,6 +180,20 @@ const AVAILABILITY_DAYS = 365;
 /** Who is booking and from where, for the risk check and the Terms record. */
 export type BookingContext = Omit<RiskContextInput, 'userId' | 'context'>;
 
+/** The car's minimum trip length for these dates, from Wheelbase's own quote (it applies any minimum-stay rule). */
+async function assertMinimumStay(listingId: number, input: BookInput): Promise<void> {
+  // A quote Wheelbase cannot give leaves the check to Wheelbase itself when the booking is created.
+  let q: Awaited<ReturnType<typeof wheelbaseApi.quote>> | null = null;
+  try {
+    q = await wheelbaseApi.quote({ listing_id: listingId, start_date: input.start, end_date: input.end });
+  } catch {
+    q = null;
+  }
+  const min = q?.trip_details?.minimum_days ?? 0;
+  const nights = q?.dates?.duration_nights ?? 0;
+  if (min > 1 && nights > 0 && nights < min) throw new ConflictError(`This car needs a trip of at least ${min} days for these dates.`, 'MINIMUM_STAY');
+}
+
 async function hostUserId(hostId: string): Promise<string | null> {
   try {
     return (await hostService.getById(hostId)).userId;
@@ -498,6 +512,7 @@ export const wheelbaseBookingService = {
     const open = await WheelbaseReservationModel.findOne({ userId, rentalId: car.wheelbase.rentalId, 'period.start': start, 'period.end': end, state: { $in: OPEN_STATES } }).lean<WheelbaseReservationDoc>();
     if (open) return { reservationId: open._id, checkoutUrl: await this.linkFor(open) };
     await assertMayBook(userId, car, input, ctx);
+    await assertMinimumStay(car.wheelbase.rentalId, input);
     const { legal } = await platformConfigService.get();
 
     // Earlier closed requests for the same trip are counted in, so asking again after a decline is a new booking, not a replay of the old one.

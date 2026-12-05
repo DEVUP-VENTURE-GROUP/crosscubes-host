@@ -457,6 +457,14 @@ describe('booking on CrossCubes', () => {
     expect(api.createBooking).not.toHaveBeenCalled();
   });
 
+  it('refuses a trip shorter than the car’s minimum stay for those dates', async () => {
+    api.quote.mockResolvedValue({ dates: { start_date: S, end_date: E, duration_nights: 2 }, trip_details: { minimum_days: 3 } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toMatchObject({ code: 'MINIMUM_STAY' });
+    expect(api.createBooking).not.toHaveBeenCalled();
+    api.quote.mockResolvedValue({ dates: { start_date: S, end_date: E, duration_nights: 2 }, trip_details: { minimum_days: 2 } });
+    await expect(wheelbaseBookingService.book(guestId, trip)).resolves.toMatchObject({ reservationId: '17000001' });
+  });
+
   it('asks for a confirmed email in place, using the shared eligibility rule', async () => {
     jest.spyOn(eligibilityService, 'evaluate').mockResolvedValueOnce({ canRequest: true, eligible: false, blockers: ['email_unverified'] } as never);
     await expect(wheelbaseBookingService.book(guestId, trip)).rejects.toMatchObject({ code: 'EMAIL_UNVERIFIED' });

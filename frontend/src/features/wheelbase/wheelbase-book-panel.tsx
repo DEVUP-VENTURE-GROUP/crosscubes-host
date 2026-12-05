@@ -123,6 +123,8 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
   const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
   const carTax = carLines.reduce((sum, l) => sum + (l.tax_amount?.value ?? 0), 0);
   const beforeProtection = q ? carLines.reduce((sum, l) => sum + l.amount.value, 0) - q.totals.discount.value + carTax : 0;
+  const minDays = q?.trip_details?.minimum_days ?? 0;
+  const tooShort = !!q && minDays > 1 && q.dates.duration_nights < minDays;
 
   if (sent) {
     return (
@@ -228,6 +230,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
           <p className="text-destructive">{err(quote.error)}</p>
         ) : q ? (
           <>
+            {tooShort && <p role="alert" className="rounded bg-warning/10 px-2 py-1 text-warning">This car needs a trip of at least {minDays} days for these dates. Choose a later return date.</p>}
             {carLines.map((l, i) => (
               <div key={i} className="flex justify-between gap-3">
                 <span className="text-muted-foreground">{l.type === 'rental' ? `${l.quantity} day${l.quantity === 1 ? '' : 's'}` : l.name}</span>
@@ -289,7 +292,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
       )}
       {book.isError && <p role="alert" className="text-sm text-destructive">{err(book.error)}</p>}
       {!open.open && <p role="status" className="text-sm text-muted-foreground">{open.message}</p>}
-      <Button className="w-full" size="lg" disabled={!open.open || !q || quote.isFetching || (!!terms?.termsVersion && !agreed) || (status === 'authenticated' && !detailsReady)} loading={book.isPending} onClick={onBook}>
+      <Button className="w-full" size="lg" disabled={!open.open || !q || tooShort || quote.isFetching || (!!terms?.termsVersion && !agreed) || (status === 'authenticated' && !detailsReady)} loading={book.isPending} onClick={onBook}>
         {status === 'authenticated' ? 'Book this car' : 'Sign in to book'}
       </Button>
 
