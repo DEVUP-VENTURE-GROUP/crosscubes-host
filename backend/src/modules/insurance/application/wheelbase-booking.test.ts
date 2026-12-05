@@ -28,7 +28,7 @@ const emitted: { name: string; payload: unknown }[] = [];
 jest.mock('../../../shared/events/event-bus', () => ({ emit: (name: string, _id: string, payload: unknown) => emitted.push({ name, payload }) }));
 
 import { WheelbaseApiError, type WbBooking } from '../infrastructure/wheelbase-api.client';
-import { wheelbaseBookingService, pickupHours, refundedCents, revenueCents } from './wheelbase-booking.service';
+import { wheelbaseBookingService, pickupHours, refundedCents, revenueCents, moneyEntries } from './wheelbase-booking.service';
 import { wheelbaseReservationService } from './wheelbase-reservation.service';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel } from '../infrastructure/wheelbase-reservation.model';
@@ -411,7 +411,7 @@ describe('HQ analytics', () => {
 
     const a = await wheelbaseReservationService.analytics({}, NOW);
     expect(a.byState).toEqual({ active: 1, completed: 1, pending: 1, checkout_open: 1, cancelled: 1 });
-    expect(a.totals).toEqual({ requests: 4, booked: 2, grossCents: 44000, paidCents: 66000, payoutCents: 0, refundedCents: 22000, onCrossCubes: 1 });
+    expect(a.totals).toEqual({ requests: 4, booked: 2, grossCents: 44000, paidCents: 66000, payoutCents: 0, refundedCents: 22000, scheduledCents: 0, onCrossCubes: 1 });
     expect((await wheelbaseReservationService.analytics({ source: 'crosscubes' }, NOW)).totals).toMatchObject({ requests: 1, booked: 1, grossCents: 22000 });
     expect((await wheelbaseReservationService.analytics({ period: 'month' }, new Date('2027-01-15T00:00:00Z'))).totals).toMatchObject({ requests: 0, booked: 0 });
     expect(a.byHub).toEqual([{ hubId: 'hou', name: 'Houston', bookings: 4, booked: 2, grossCents: 44000, waiting: 1 }]);
@@ -761,5 +761,41 @@ describe('guests who finish checkout on Wheelbase and never come back', () => {
     await wheelbaseBookingService.live(guestId, '17000001', new Date(NOW.getTime() + 2_000));
     expect(api.getBooking).not.toHaveBeenCalled();
     await expect(wheelbaseBookingService.live('someone-else', '17000001', NOW)).rejects.toThrow('not found');
+  });
+});
+
+describe('the money record on a booking', () => {
+  const pay = (over: Record<string, unknown>) => ({ id: 1, scheduled: false, type: 'booking_charge', status: 'completed', amount: money(22055), refunded: money(0), ...over }) as never;
+
+  it('never counts a released deposit as a refund', () => {
+    const payments = [
+      pay({ id: 1 }),
+      pay({ id: 2, type: 'security_deposit_charge', status: 'released', amount: money(25000), refunded: money(25000) }),
+      pay({ id: 3, type: 'security_deposit_refund', status: 'released', amount: money(25000), refunded: undefined, charged_at: '2026-05-04' }),
+    ];
+    expect(refundedCents(payments)).toBe(0);
+    expect(refundedCents([...payments, pay({ id: 4, amount: money(5000), refunded: money(5000) })])).toBe(5000);
+  });
+
+  it('lists every charge, scheduled charge, deposit, refund and payout in words, newest first', () => {
+    const rows = moneyEntries(
+      [
+        pay({ id: 10, type: 'reservation_charge', amount: money(217), charged_at: '2026-12-03', method: { kind: 'card', brand: 'mastercard', last_four: '2093' } }),
+        pay({ id: 11, scheduled: true, type: 'remainder_charge', status: 'scheduled', amount: money(1242), due_date: '2026-12-28', charged_at: null, created_at: '2026-12-03T15:34:19Z' }),
+        pay({ id: 12, scheduled: true, type: 'security_deposit_charge', status: 'scheduled', amount: money(100), due_date: '2026-12-28', created_at: '2026-12-03T15:34:19Z' }),
+      ],
+      [
+        { id: 20, status: 'completed', amount: money(0), created_at: '2026-12-03T15:34:23Z' },
+        { id: 21, status: 'completed', amount: money(11349), expected_deposit_date: '2026-12-06', deposited_at: '2026-12-06' },
+      ],
+    );
+    expect(rows.map((r) => [r.id, r.kind, r.label, r.amountCents])).toEqual([
+      [21, 'payout', 'Payout to the dealer', 11349],
+      [11, 'charge', 'Remaining balance', 1242],
+      [12, 'deposit_hold', 'Security deposit', 100],
+      [10, 'charge', 'Reservation payment', 217],
+    ]);
+    expect(rows.find((r) => r.id === 11)).toMatchObject({ scheduled: true, dueAt: new Date('2026-12-28T12:00:00Z') });
+    expect(rows.find((r) => r.id === 10)).toMatchObject({ card: 'Mastercard ending 2093' });
   });
 });

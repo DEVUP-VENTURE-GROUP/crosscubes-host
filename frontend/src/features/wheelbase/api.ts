@@ -1,4 +1,5 @@
 import { api } from '@/lib/api/client';
+import type { MoneyEntryView } from '@/features/insurance/money-timeline';
 
 /** Wheelbase's own money shape: cents, currency and its formatted text. */
 export interface WbMoney {
@@ -89,6 +90,8 @@ export interface WbTrip {
   extendsId: string | null;
   extension: { end: string; status: 'booked' | 'requested' | 'done' | 'declined' | 'cancelled'; via: 'booking' | 'hub'; note: string | null; bookingId: string | null } | null;
   canExtend: boolean;
+  /** Charges, scheduled charges, refunds and deposit, newest first. */
+  moneyEntries: MoneyEntryView[];
 }
 
 /** The car's own lines and their tax; Wheelbase prices its default plan into a quote, and protection is chosen at checkout. */
@@ -107,14 +110,31 @@ export function openCheckoutTab(): Window | null {
   return tab;
 }
 
-/** Wheelbase can't send guests back to us, so checkout runs in its own tab while this one waits on My bookings. */
-export function goToCheckout(tab: Window | null, url: string, reservationId: string): void {
+let checkoutTab: Window | null = null;
+
+/**
+ * Wheelbase can't send guests back to us, so checkout runs in its own tab while this one waits on My bookings. The
+ * page moves without a reload (navigate), so it keeps hold of the tab and can close it once the trip is booked.
+ */
+export function goToCheckout(tab: Window | null, url: string, reservationId: string, navigate: (path: string) => void): void {
   if (tab && !tab.closed) {
     tab.location.href = url;
-    window.location.assign(`/bookings?waiting=${encodeURIComponent(reservationId)}`);
+    checkoutTab = tab;
+    navigate(`/bookings?waiting=${encodeURIComponent(reservationId)}`);
   } else {
     window.location.assign(url);
   }
+}
+
+/** Closes the Wheelbase checkout tab this page opened, which brings the guest back here. */
+export function closeCheckoutTab(): void {
+  try {
+    if (checkoutTab && !checkoutTab.closed) checkoutTab.close();
+  } catch {
+    // A tab the browser no longer lets us reach is left for the guest to close.
+  }
+  checkoutTab = null;
+  window.focus();
 }
 
 export interface ExtendOptions { canExtend: boolean; reason: string | null; currentEnd: string; latestEnd: string | null }

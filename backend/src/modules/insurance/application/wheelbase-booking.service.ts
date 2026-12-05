@@ -14,7 +14,7 @@ import { eligibilityService } from '../../bookings/application/eligibility.servi
 import { riskService, type RiskContextInput } from '../../risk/application/risk.service';
 import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbPayoutEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
-import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
+import { WheelbaseReservationModel, type MoneyEntry, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
 import { wheelbaseReservationService, reservationState, isDraft, isSameDay, isZeroHour, datesChanged, extensionBlocker } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
 
@@ -46,11 +46,57 @@ export function moneyOf(b: Pick<WbBooking, 'totals' | 'payment' | 'line_items'>)
   };
 }
 
-/** Money returned to the guest: what each charge says was refunded, or else the settled refund entries. */
+const isDeposit = (p: Pick<WbPaymentEntry, 'type'>) => p.type.startsWith('security_deposit');
+
+/** Money returned to the guest from what they paid: what each charge says was refunded, or else the settled refunds. A released deposit is not a refund. */
 export function refundedCents(payments: WbPaymentEntry[]): number {
-  const charges = payments.filter((p) => p.type !== 'refund' && p.refunded);
+  const charges = payments.filter((p) => !isDeposit(p) && p.type !== 'refund' && p.refunded);
   if (charges.length) return charges.reduce((sum, p) => sum + cents(p.refunded), 0);
   return payments.filter((p) => p.type === 'refund' && !p.scheduled && /complete|succeed|settled/i.test(p.status)).reduce((sum, p) => sum + cents(p.amount), 0);
+}
+
+const PAYMENT_LABEL: Record<string, string> = {
+  booking_charge: 'Booking payment',
+  reservation_charge: 'Reservation payment',
+  remainder_charge: 'Remaining balance',
+  cash_fee_charge: 'Cash handling fee',
+  security_deposit_charge: 'Security deposit',
+  security_deposit_refund: 'Deposit released',
+  refund: 'Refund',
+  payout: 'Payout to the dealer',
+};
+const day = (d?: string | null) => (d ? new Date(d.length === 10 ? `${d}T12:00:00Z` : d) : undefined);
+const words = (t: string) => t.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+
+/** Every charge, refund, deposit and payout on a booking, newest first, in words staff and guests can read. */
+export function moneyEntries(payments: WbPaymentEntry[], payouts: WbPayoutEntry[] = []): MoneyEntry[] {
+  const out: MoneyEntry[] = payments.map((p) => {
+    const kind: MoneyEntry['kind'] = p.type === 'security_deposit_charge' ? 'deposit_hold' : p.type === 'security_deposit_refund' ? 'deposit_release' : p.type === 'refund' ? 'refund' : p.type.endsWith('_charge') ? 'charge' : 'other';
+    const refunded = cents(p.refunded);
+    return {
+      id: p.id,
+      kind,
+      type: p.type,
+      label: p.description?.trim() || PAYMENT_LABEL[p.type] || words(p.type),
+      status: p.status,
+      scheduled: !!p.scheduled,
+      amountCents: cents(p.amount),
+      ...(refunded ? { refundedCents: refunded } : {}),
+      ...(p.due_date ? { dueAt: day(p.due_date) } : {}),
+      ...(p.charged_at || p.created_at ? { at: day(p.charged_at ?? p.created_at) } : {}),
+      ...(p.method?.last_four ? { card: `${p.method.brand ? words(p.method.brand) : 'Card'} ending ${p.method.last_four}` } : {}),
+    };
+  });
+  for (const p of payouts) {
+    if (!cents(p.amount)) continue;
+    out.push({
+      id: p.id, kind: 'payout', type: 'payout', label: PAYMENT_LABEL.payout, status: p.status, scheduled: false, amountCents: cents(p.amount),
+      ...(p.deposited_at ? { at: day(p.deposited_at) } : {}),
+      ...(p.expected_deposit_date ? { expectedAt: day(p.expected_deposit_date) } : {}),
+    });
+  }
+  const when = (e: MoneyEntry) => (e.at ?? e.dueAt ?? e.expectedAt)?.getTime() ?? 0;
+  return out.sort((a, b) => when(b) - when(a));
 }
 
 /** Money paid out to the dealer's bank: completed payouts only. */
@@ -62,23 +108,41 @@ export function payoutCents(payouts: WbPayoutEntry[] = []): number {
  * Refunds and payouts for a paid booking, from one payments read. A failed read keeps what was known, so a slow
  * Wheelbase never wipes figures; an unpaid booking needs no read.
  */
-async function moneyFlows(id: string, paid: boolean, known?: WheelbaseMoney): Promise<{ refundedCents?: number; payoutCents?: number }> {
+type MoneyFlows = Partial<Pick<WheelbaseMoney, 'refundedCents' | 'payoutCents' | 'scheduledCents' | 'nextChargeAt' | 'depositReleasedCents'>> & { entries?: MoneyEntry[] };
+
+async function moneyFlows(id: string, paid: boolean, known?: WheelbaseMoney): Promise<MoneyFlows> {
   if (!paid) return { refundedCents: 0, payoutCents: 0 };
   try {
     const r = await wheelbaseApi.payments(Number(id));
-    return { refundedCents: refundedCents(r.payments), payoutCents: payoutCents(r.payouts) };
+    const later = r.payments.filter((p) => p.scheduled && !isDeposit(p) && p.type !== 'refund' && /schedul|pending/i.test(p.status));
+    const next = later.map((p) => day(p.due_date)?.getTime()).filter((t): t is number => !!t).sort((a, b) => a - b)[0];
+    return {
+      refundedCents: refundedCents(r.payments),
+      payoutCents: payoutCents(r.payouts),
+      scheduledCents: later.reduce((sum, p) => sum + cents(p.amount), 0),
+      ...(next ? { nextChargeAt: new Date(next) } : {}),
+      depositReleasedCents: r.payments.filter((p) => p.type === 'security_deposit_refund' && !p.scheduled).reduce((sum, p) => sum + cents(p.amount), 0),
+      entries: moneyEntries(r.payments, r.payouts),
+    };
   } catch {
     return { refundedCents: known?.refundedCents, payoutCents: known?.payoutCents };
   }
 }
 
-const withFlows = (money: WheelbaseMoney | undefined, flows: { refundedCents?: number; payoutCents?: number }): WheelbaseMoney | undefined =>
-  money ? { ...money, ...(flows.refundedCents !== undefined ? { refundedCents: flows.refundedCents } : {}), ...(flows.payoutCents !== undefined ? { payoutCents: flows.payoutCents } : {}) } : undefined;
+const withFlows = (money: WheelbaseMoney | undefined, flows: MoneyFlows): WheelbaseMoney | undefined => {
+  if (!money) return undefined;
+  const { entries: _entries, ...numbers } = flows;
+  const out: WheelbaseMoney = { ...money };
+  for (const [k, v] of Object.entries(numbers)) if (v !== undefined) (out as unknown as Record<string, unknown>)[k] = v;
+  return out;
+};
+const entriesOf = (flows: MoneyFlows) => (flows.entries ? { moneyEntries: flows.entries } : {});
 
 const FULL_READ_MS = 24 * 3_600_000;
 const BOOKED = new Set(['active', 'completed']);
 // Opening My bookings or the hub list re-reads open bookings straight from Wheelbase, bounded so a page view stays cheap.
 const INSTANT_MAX = 25;
+const MONEY_FILL_MAX = 25;
 const WATCH_DAYS = 3;
 const WATCH_MAX = 20;
 const WATCH_EVERY_MS = 50_000;
@@ -324,6 +388,9 @@ const GUEST_DOCS = new Map([
   ['claims_form', 'Damage claim form'],
 ]);
 
+/** The guest's and the city's view of a booking's money: everything except what Wheelbase pays out to the dealer. */
+export const guestEntries = (entries?: MoneyEntry[]) => (entries ?? []).filter((e) => e.kind !== 'payout');
+
 function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>) {
   return {
     id: r._id,
@@ -349,6 +416,7 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     extendsId: r.extendsId ?? null,
     extension: r.extension ? { end: r.extension.end.toISOString().slice(0, 10), status: r.extension.status, via: r.extension.via, note: r.extension.note ?? null, bookingId: r.extension.bookingId ?? null } : null,
     canExtend: !extensionBlocker(r),
+    moneyEntries: guestEntries(r.moneyEntries),
   };
 }
 
@@ -474,8 +542,8 @@ export const wheelbaseBookingService = {
         }
         const hadMoney = (extra.money?.paidCents ?? 0) > 0 || (known.get(input.reservationId)?.money?.paidCents ?? 0) > 0;
         // A failed payments read keeps the last known refund rather than failing the booking.
-        const money = withFlows(extra.money, await moneyFlows(input.reservationId, hadMoney, known.get(input.reservationId)?.money));
-        await wheelbaseReservationService.ingest(input, { ...extra, money }, now);
+        const flows = await moneyFlows(input.reservationId, hadMoney, known.get(input.reservationId)?.money);
+        await wheelbaseReservationService.ingest(input, { ...extra, money: withFlows(extra.money, flows), ...entriesOf(flows) }, now);
       } catch (err) {
         logger.warn({ reservationId: input.reservationId, err: (err as Error).message }, 'wheelbase booking ingest failed');
       }
@@ -673,6 +741,18 @@ export const wheelbaseBookingService = {
     return due.length;
   },
 
+  /** Paid bookings without a money record (read before records were kept) get one, a batch per sync, until all have it. */
+  async fillMoneyRecords(): Promise<number> {
+    if (!wheelbaseApiConfigured()) return 0;
+    const due = await WheelbaseReservationModel.find({ 'money.paidCents': { $gt: 0 }, moneyEntries: { $exists: false } }).limit(MONEY_FILL_MAX).select('_id money').lean<Pick<WheelbaseReservationDoc, '_id' | 'money'>[]>();
+    await mapLimit(due, PAYMENT_CONCURRENCY, async (r) => {
+      const flows = await moneyFlows(r._id, true, r.money);
+      if (!flows.entries) return;
+      await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { money: withFlows(r.money, flows), moneyEntries: flows.entries } });
+    });
+    return due.length;
+  },
+
   /** Every minute: re-reads checkouts guests opened in the last days, so a guest who never comes back is still confirmed quickly. */
   async watchCheckouts(now = new Date()): Promise<number> {
     if (!wheelbaseApiConfigured()) return 0;
@@ -714,8 +794,8 @@ export const wheelbaseBookingService = {
       const b = await wheelbaseApi.getBooking(Number(r._id));
       const { input, extra, valid } = fromApi(b);
       if (valid) {
-        const money = withFlows(extra.money, await moneyFlows(r._id, (extra.money?.paidCents ?? 0) > 0, r.money));
-        await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
+        const flows = await moneyFlows(r._id, (extra.money?.paidCents ?? 0) > 0, r.money);
+        await wheelbaseReservationService.ingest(input, { ...extra, money: withFlows(extra.money, flows), ...entriesOf(flows), ...(r.userId ? { userId: r.userId } : {}) }, now);
         if (!isDraft(input.status)) await readDrivers(r._id, now).catch((err: Error) => logger.warn({ reservationId: r._id, err: err.message }, 'wheelbase drivers read failed'));
       }
     } catch (err) {
@@ -859,8 +939,8 @@ export const wheelbaseBookingService = {
       throw err;
     }
     const { input, extra, valid } = fromApi(b);
-    const money = withFlows(extra.money, await moneyFlows(reservationId, (extra.money?.paidCents ?? 0) > 0, r.money));
-    if (valid) await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) });
+    const flows = await moneyFlows(reservationId, (extra.money?.paidCents ?? 0) > 0, r.money);
+    if (valid) await wheelbaseReservationService.ingest(input, { ...extra, money: withFlows(extra.money, flows), ...entriesOf(flows), ...(r.userId ? { userId: r.userId } : {}) });
     return { reservationId, status: b.status, state: reservationState(b.status) };
   },
 };

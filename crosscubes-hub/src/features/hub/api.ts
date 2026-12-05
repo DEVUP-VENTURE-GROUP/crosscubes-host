@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api/client';
 import type { DeliverySpot, DocumentKind, HubPayout, HubStatus } from '@/features/hubs/types';
 import type { InsuranceStatus } from '@/features/insurance/labels';
+import type { MoneyEntryView } from '@/features/insurance/money-timeline';
 
 export interface MyHub {
   code: string;
@@ -45,6 +46,7 @@ export interface MyHubWheelbaseBooking {
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
   claim?: { status?: ClaimStatus; description?: string; deadline?: string; wheelbaseClaimNumber?: string; history?: { status: ClaimStatus; at: string; note?: string }[] };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
+  moneyEntries?: MoneyEntryView[];
   extendsId?: string;
   extension?: { end: string; status: 'booked' | 'requested' | 'done' | 'declined' | 'cancelled'; via: 'booking' | 'hub'; note?: string; bookingId?: string };
 }

@@ -33,6 +33,30 @@ export interface WheelbaseMoney {
   payoutCents?: number;
   /** What the car earned: rental, delivery, mileage and extras less discount; never protection, e-signature or Wheelbase's fee. */
   revenueCents?: number;
+  /** Charges Wheelbase will take later (remaining balance, extras); not deposits. */
+  scheduledCents?: number;
+  nextChargeAt?: Date;
+  /** Deposit money Wheelbase has given back to the guest. */
+  depositReleasedCents?: number;
+}
+
+export const MONEY_KINDS = ['charge', 'refund', 'deposit_hold', 'deposit_release', 'payout', 'other'] as const;
+export type MoneyKind = (typeof MONEY_KINDS)[number];
+
+/** One movement of money on a booking, as Wheelbase records it: done, scheduled, released or failed. */
+export interface MoneyEntry {
+  id: number;
+  kind: MoneyKind;
+  type: string;
+  label: string;
+  status: string;
+  scheduled: boolean;
+  amountCents: number;
+  refundedCents?: number;
+  dueAt?: Date;
+  at?: Date;
+  expectedAt?: Date;
+  card?: string;
 }
 
 export interface WheelbaseReservationDoc {
@@ -96,6 +120,8 @@ export interface WheelbaseReservationDoc {
   customerId?: number;
   listingName?: string;
   money?: WheelbaseMoney;
+  /** Every charge, refund, deposit and payout on the booking, newest first, from the last payments read. */
+  moneyEntries?: MoneyEntry[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -154,6 +180,18 @@ const schema = new Schema<WheelbaseReservationDoc>(
       refundedCents: Number,
       revenueCents: Number,
       payoutCents: Number,
+      scheduledCents: Number,
+      nextChargeAt: Date,
+      depositReleasedCents: Number,
+    },
+    moneyEntries: {
+      type: [
+        new Schema(
+          { id: Number, kind: { type: String, enum: MONEY_KINDS }, type: String, label: String, status: String, scheduled: Boolean, amountCents: Number, refundedCents: Number, dueAt: Date, at: Date, expectedAt: Date, card: String },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
     },
   },
   { timestamps: true, _id: false, collection: 'wheelbase_reservations' },

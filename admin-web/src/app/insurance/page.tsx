@@ -20,6 +20,7 @@ import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RES
 import { ApiError } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/utils/format';
 import { MoneyLedger } from './money-ledger';
+import { MoneyTimeline, moneySummary } from '@/features/insurance/money-timeline';
 
 type Filter = 'attention' | InsuranceStatus | '';
 const FILTERS: { key: Filter; label: string }[] = [
@@ -243,6 +244,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
   const waiting = q.data?.filter((r) => r.state === 'pending' && !isDraft(r)).length ?? 0;
   const total = (r: WheelbaseReservationRow) => r.money?.totalCents ?? r.amountCents;
   const money = (cents: number | undefined, r: WheelbaseReservationRow) => (cents ? reservationAmount(cents, r.currency) : '–');
+  const [moneyOf, setMoneyOf] = useState<WheelbaseReservationRow | null>(null);
 
   const columns: Column<WheelbaseReservationRow>[] = [
     { header: 'Car', cell: (r) => (r.vehicleId ? carName.get(r.vehicleId) ?? r.listingName ?? 'Car' : <span className="text-warning">{r.listingName ?? `Listing ${r.rentalId}`} not linked</span>) },
@@ -263,6 +265,14 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
     { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
     { header: 'Paid', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.paidCents, r), sortValue: (r) => r.money?.paidCents ?? 0 },
     { header: 'Refunded', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.refundedCents, r), sortValue: (r) => r.money?.refundedCents ?? 0 },
+    {
+      header: 'Money',
+      cell: (r) => (
+        <Button size="sm" variant="ghost" aria-expanded={moneyOf?._id === r._id} onClick={() => setMoneyOf((m) => (m?._id === r._id ? null : r))}>
+          {r.moneyEntries?.length ? `${r.moneyEntries.length} entries` : 'View'}
+        </Button>
+      ),
+    },
     { header: 'Deposit', hideOnMobile: true, cell: (r) => { const d = depositLabel(r.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : '–'; } },
     { header: 'Wheelbase no.', cell: (r) => r._id, hideOnMobile: true },
   ];
@@ -288,6 +298,19 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
         emptyDescription="They appear here once the Wheelbase API key is on the server and a guest books."
         caption={q.data ? `${q.data.length} bookings` : undefined}
       />
+      {moneyOf && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <CardTitle>Money on booking #{moneyOf._id}{moneyOf.renterName ? ` · ${moneyOf.renterName}` : ''}</CardTitle>
+            <Button size="sm" variant="ghost" onClick={() => setMoneyOf(null)}>Close</Button>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {moneySummary(moneyOf.moneyEntries, moneyOf.currency) && <p className="text-sm text-muted-foreground">{moneySummary(moneyOf.moneyEntries, moneyOf.currency)}</p>}
+            <MoneyTimeline entries={moneyOf.moneyEntries ?? []} currency={moneyOf.currency} />
+            <p className="text-xs text-muted-foreground">Charges, refunds and deposits as Wheelbase records them, plus what Wheelbase paid out to your bank for this booking. Refreshed on every Wheelbase read.</p>
+          </CardContent>
+        </Card>
+      )}
     </section>
   );
 }

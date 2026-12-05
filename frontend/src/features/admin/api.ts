@@ -1,3 +1,4 @@
+import type { MoneyEntryView } from '@/features/insurance/money-timeline';
 import { api } from '@/lib/api/client';
 import type { Insurer, InsurerPayout, InsurerPlan, InsurerSummary } from '@/features/insurers/api';
 import type { Booking } from '@/features/bookings/types';
@@ -483,6 +484,7 @@ export interface WheelbaseReservationRow {
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
   sourceCreatedAt?: string;
   updatedAt: string;
+  moneyEntries?: MoneyEntryView[];
 }
 
 export interface WheelbaseOverview {
@@ -513,7 +515,7 @@ export interface WheelbaseAnalytics {
   byState: Partial<Record<'checkout_open' | 'pending' | 'active' | 'completed' | 'cancelled', number>>;
   period: WheelbasePeriod;
   source: WheelbaseSource;
-  totals: { requests: number; booked: number; grossCents: number; paidCents: number; payoutCents: number; refundedCents: number; onCrossCubes: number };
+  totals: { requests: number; booked: number; grossCents: number; paidCents: number; payoutCents: number; refundedCents: number; scheduledCents?: number; onCrossCubes: number };
   deposits: { held: number; heldCents: number; overdue: number; claimedCents: number };
   claims: { open: number; notFiled: number };
   byHub: { hubId: string | null; name: string; bookings: number; booked: number; grossCents: number; waiting: number }[];

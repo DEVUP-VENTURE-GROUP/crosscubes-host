@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useExtensionDecision, useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, CLAIM_LABEL, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
 import { BookingClaim } from './booking-claim';
+import { MoneyTimeline, moneySummary } from '@/features/insurance/money-timeline';
 
 function BookingDrivers({ id }: { id: string }) {
   const drivers = useWheelbaseBookingDrivers(id);
@@ -143,7 +144,7 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                         {reservationDates(b.period.start, b.period.end)}{tripHours(b) ? ` (${tripHours(b)})` : ''} · {reservationAmount(m?.totalCents ?? b.amountCents, b.currency)}
                         {b.mileage?.used ? ` · ${b.mileage.used} miles` : ''}
                         {m?.paidCents ? ` · paid ${reservationAmount(m.paidCents, b.currency)}` : ''}
-                        {m?.refundedCents ? ` · refunded ${reservationAmount(m.refundedCents, b.currency)}` : ''}
+                        {moneySummary(b.moneyEntries, b.currency) ? ` · ${moneySummary(b.moneyEntries, b.currency)}` : m?.refundedCents ? ` · refunded ${reservationAmount(m.refundedCents, b.currency)}` : ''}
                         {b.userId ? ' · booked on CrossCubes' : ''} · #{b._id}
                       </span>
                     </span>
@@ -188,11 +189,15 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     )}
                     {!isDraft(b) && (
                       <button type="button" className="text-xs font-medium text-primary underline-offset-2 hover:underline" aria-expanded={openDocs === b._id} onClick={() => setOpenDocs((d) => (d === b._id ? null : b._id))}>
-                        Drivers, documents & damage
+                        Money, drivers, documents & damage
                       </button>
                     )}
                     {openDocs === b._id && (
                       <div className="basis-full space-y-2 rounded-md bg-muted/40 p-3">
+                        <div className="space-y-1">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Money</p>
+                          <MoneyTimeline entries={b.moneyEntries ?? []} currency={b.currency} />
+                        </div>
                         <BookingDrivers id={b._id} />
                         <BookingDocuments id={b._id} />
                         <BookingClaim b={b} />

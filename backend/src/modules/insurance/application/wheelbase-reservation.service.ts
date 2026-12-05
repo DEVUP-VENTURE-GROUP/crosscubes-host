@@ -1,3 +1,4 @@
+import type { MoneyEntry } from '../infrastructure/wheelbase-reservation.model';
 import { logger } from '../../../infrastructure/logging/logger';
 import { VehicleModel } from '../../vehicles/infrastructure/vehicle.model';
 import { HubModel } from '../../hubs/infrastructure/hub.model';
@@ -47,6 +48,7 @@ export interface ReservationExtra {
   terms?: { version: string; acceptedAt: Date; ip?: string };
   bookedPeriod?: { start: Date; end: Date };
   extendsId?: string;
+  moneyEntries?: MoneyEntry[];
 }
 
 const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
@@ -131,6 +133,8 @@ export const wheelbaseReservationService = {
           ...(extra.money.revenueCents === undefined && existing?.money?.revenueCents !== undefined ? { revenueCents: existing.money.revenueCents } : {}),
           ...(extra.money.refundedCents === undefined && existing?.money?.refundedCents !== undefined ? { refundedCents: existing.money.refundedCents } : {}),
           ...(extra.money.payoutCents === undefined && existing?.money?.payoutCents !== undefined ? { payoutCents: existing.money.payoutCents } : {}),
+          ...(extra.money.scheduledCents === undefined && existing?.money?.scheduledCents !== undefined ? { scheduledCents: existing.money.scheduledCents, ...(existing.money.nextChargeAt ? { nextChargeAt: existing.money.nextChargeAt } : {}) } : {}),
+          ...(extra.money.depositReleasedCents === undefined && existing?.money?.depositReleasedCents !== undefined ? { depositReleasedCents: existing.money.depositReleasedCents } : {}),
         }
       : undefined;
     const amountCents = money?.revenueCents ?? money?.subtotalCents;
@@ -162,6 +166,7 @@ export const wheelbaseReservationService = {
           ...(extra.terms ? { acceptedTerms: extra.terms } : {}),
           ...(extra.bookedPeriod ? { bookedPeriod: extra.bookedPeriod } : {}),
           ...(extra.extendsId ? { extendsId: extra.extendsId } : {}),
+          ...(extra.moneyEntries ? { moneyEntries: extra.moneyEntries } : {}),
         },
       },
       { upsert: true },
@@ -280,7 +285,7 @@ export const wheelbaseReservationService = {
     const sum = (field: string, when: unknown = true) => ({ $sum: { $cond: [when, { $ifNull: [field, 0] }, 0] } });
     const [r] = await WheelbaseReservationModel.aggregate<{
       byState: { _id: string; count: number }[];
-      totals: { booked: number; gross: number; paid: number; refunded: number; payout: number; onCrossCubes: number; requests: number; depositsHeld: number; depositsHeldCents: number; depositsOverdue: number; depositsClaimedCents: number; claimsOpen: number; claimsUnfiled: number }[];
+      totals: { booked: number; gross: number; paid: number; refunded: number; payout: number; scheduled: number; onCrossCubes: number; requests: number; depositsHeld: number; depositsHeldCents: number; depositsOverdue: number; depositsClaimedCents: number; claimsOpen: number; claimsUnfiled: number }[];
       byHub: { _id: string | null; bookings: number; booked: number; gross: number; waiting: number }[];
       perDay: { _id: string; count: number }[];
     }>([
@@ -298,6 +303,7 @@ export const wheelbaseReservationService = {
                 paid: sum('$money.paidCents'),
                 refunded: sum('$money.refundedCents'),
                 payout: sum('$money.payoutCents'),
+                scheduled: sum('$money.scheduledCents'),
                 depositsHeld: { $sum: { $cond: [{ $eq: ['$deposit.outstanding', true] }, 1, 0] } },
                 depositsHeldCents: sum('$deposit.amountCents', { $eq: ['$deposit.outstanding', true] }),
                 depositsOverdue: { $sum: { $cond: [{ $eq: ['$deposit.overdue', true] }, 1, 0] } },
@@ -331,12 +337,12 @@ export const wheelbaseReservationService = {
     ]).exec();
     const hubs = new Map((await HubModel.find({ _id: { $in: r.byHub.map((h) => h._id).filter(Boolean) } }).select('name code').lean<{ _id: string; name: string; code: string }[]>()).map((h) => [h._id, h]));
     const counts = new Map(r.perDay.map((d) => [d._id, d.count]));
-    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, payout: 0, onCrossCubes: 0, requests: 0, depositsHeld: 0, depositsHeldCents: 0, depositsOverdue: 0, depositsClaimedCents: 0, claimsOpen: 0, claimsUnfiled: 0 };
+    const t = r.totals[0] ?? { booked: 0, gross: 0, paid: 0, refunded: 0, payout: 0, scheduled: 0, onCrossCubes: 0, requests: 0, depositsHeld: 0, depositsHeldCents: 0, depositsOverdue: 0, depositsClaimedCents: 0, claimsOpen: 0, claimsUnfiled: 0 };
     return {
       byState: Object.fromEntries(r.byState.map((s) => [s._id, s.count])) as Partial<Record<'checkout_open' | WheelbaseReservationState, number>>,
       period: opts.period ?? 'all',
       source: opts.source ?? 'all',
-      totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, payoutCents: t.payout, refundedCents: t.refunded, onCrossCubes: t.onCrossCubes },
+      totals: { requests: t.requests, booked: t.booked, grossCents: t.gross, paidCents: t.paid, payoutCents: t.payout, refundedCents: t.refunded, scheduledCents: t.scheduled, onCrossCubes: t.onCrossCubes },
       deposits: { held: t.depositsHeld, heldCents: t.depositsHeldCents, overdue: t.depositsOverdue, claimedCents: t.depositsClaimedCents },
       claims: { open: t.claimsOpen, notFiled: t.claimsUnfiled },
       byHub: r.byHub

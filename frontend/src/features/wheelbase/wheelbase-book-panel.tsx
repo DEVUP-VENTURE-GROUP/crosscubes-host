@@ -102,7 +102,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     mutationFn: (_tab: Window | null) => wheelbaseApi.book({ ...choice, ...(Object.keys(guestPatch).length ? { guest: guestPatch } : {}) }),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['me'] }),
     onSuccess: (r, tab) => {
-      if (r.checkoutUrl) goToCheckout(tab, r.checkoutUrl, r.reservationId);
+      if (r.checkoutUrl) goToCheckout(tab, r.checkoutUrl, r.reservationId, (p) => router.push(p));
       else { tab?.close(); setSent(r.reservationId); }
     },
     onError: (_e, tab) => tab?.close(),

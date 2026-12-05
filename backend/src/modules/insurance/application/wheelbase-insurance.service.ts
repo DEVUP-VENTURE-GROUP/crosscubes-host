@@ -176,6 +176,7 @@ export const wheelbaseInsuranceService = {
         out.bookings = (await wheelbaseBookingService.syncBookings(now))?.bookings ?? null;
         await wheelbaseBookingService.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
         // Deposits come from a separate report, so a failure there never holds back the bookings read.
+        await wheelbaseBookingService.fillMoneyRecords().catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase money records fill failed'));
         await wheelbaseBookingService.syncDeposits(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase deposits read failed'));
         await wheelbaseClaimService.remindDue(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase claim reminders failed'));
         await wheelbaseBookingService.syncBookingDetails(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase booking report read failed'));

@@ -122,12 +122,20 @@ export interface WbPaymentEntry {
   amount: Money;
   refunded?: Money;
   original_payment_id?: number | null;
+  description?: string;
+  due_date?: string | null;
+  charged_at?: string | null;
+  created_at?: string;
+  method?: { kind?: string; brand?: string; last_four?: string } | null;
 }
 
 export interface WbPayoutEntry {
   id: number;
   status: string;
   amount: Money;
+  expected_deposit_date?: string | null;
+  deposited_at?: string | null;
+  created_at?: string;
 }
 
 export interface WbDepositRow {

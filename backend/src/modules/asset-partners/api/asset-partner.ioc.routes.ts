@@ -33,7 +33,7 @@ import { sendCreated, sendSuccess } from '../../../shared/http/api-response';
 import { hubService } from '../../hubs/application/hub.service';
 import { hubPayoutService } from '../../hubs/application/hub-payout.service';
 import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
-import { wheelbaseBookingService } from '../../insurance/application/wheelbase-booking.service';
+import { wheelbaseBookingService, guestEntries } from '../../insurance/application/wheelbase-booking.service';
 import { wheelbaseClaimService } from '../../insurance/application/wheelbase-claim.service';
 import { wheelbaseCalendarService } from '../../insurance/application/wheelbase-calendar.service';
 import { wheelbasePricingService, WEEKDAYS } from '../../insurance/application/wheelbase-pricing.service';
@@ -90,7 +90,8 @@ router.get(
   asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     await wheelbaseBookingService.refreshOpen({ hubId: req.principal!.hubId! });
-    sendSuccess(res, await wheelbaseReservationService.list({ hubId: req.principal!.hubId!, limit: 200 }));
+    const rows = await wheelbaseReservationService.list({ hubId: req.principal!.hubId!, limit: 200 });
+    sendSuccess(res, rows.map((r) => ({ ...r, moneyEntries: guestEntries(r.moneyEntries) })));
   }),
 );
 
