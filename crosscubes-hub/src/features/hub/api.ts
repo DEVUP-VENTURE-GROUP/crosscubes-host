@@ -82,6 +82,20 @@ export const useWheelbaseBookingDrivers = (id: string | null) =>
     staleTime: 30_000,
   });
 
+export interface CarBlock { id: number; from: string; to: string; reason: string }
+
+/** Calendar blocks on one of the city's cars, kept in Wheelbase; adding or removing one re-reads the car's calendar. */
+export const useCarBlocks = (vehicleId: string | null) => {
+  const qc = useQueryClient();
+  const key = ['hub-car-blocks', vehicleId];
+  const set = (rows: CarBlock[]) => qc.setQueryData(key, rows);
+  return {
+    list: useQuery({ queryKey: key, queryFn: () => api.get<CarBlock[]>(`/ioc/hub/cars/${encodeURIComponent(vehicleId!)}/blocks`), enabled: !!vehicleId }),
+    add: useMutation({ mutationFn: (v: { from: string; to: string; reason: string }) => api.post<CarBlock[]>(`/ioc/hub/cars/${encodeURIComponent(vehicleId!)}/blocks`, v), onSuccess: set }),
+    remove: useMutation({ mutationFn: (id: number) => api.delete<CarBlock[]>(`/ioc/hub/cars/${encodeURIComponent(vehicleId!)}/blocks/${id}`), onSuccess: set }),
+  };
+};
+
 /** A booking's papers from Wheelbase, read when the hub opens them. */
 export const useWheelbaseBookingDocuments = (id: string | null) =>
   useQuery({

@@ -143,6 +143,15 @@ export interface WbDepositRow {
   over_max_hold: boolean;
 }
 
+export interface WbCalendarBlock {
+  id: number;
+  from?: string;
+  to?: string;
+  start_date?: string;
+  end_date?: string;
+  reason?: string;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -341,6 +350,9 @@ export const wheelbaseApi = {
     }
     return out;
   },
+  calendarBlocks: async (listingId: number) => (await mcpTool<{ data: WbCalendarBlock[] }>('list_calendar_blocks', { listing_id: listingId })).data,
+  createCalendarBlock: (listingId: number, from: string, to: string, reason: string) => mcpTool<unknown>('create_calendar_block', { listing_id: listingId, from, to, reason }),
+  deleteCalendarBlock: (listingId: number, blockId: number) => mcpTool<unknown>('delete_calendar_block', { listing_id: listingId, block_id: blockId }),
   drivers: async (bookingId: number) => (await mcpTool<{ data: WbDriver[] }>('get_booking_drivers', { booking_id: bookingId })).data,
   updateDates: (bookingId: number, body: { start_date?: string; end_date?: string }) => call<WbBooking>('PATCH', `/v1/bookings/${bookingId}`, { body }),
   transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>

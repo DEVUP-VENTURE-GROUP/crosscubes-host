@@ -35,6 +35,7 @@ import { hubPayoutService } from '../../hubs/application/hub-payout.service';
 import { wheelbaseReservationService } from '../../insurance/application/wheelbase-reservation.service';
 import { wheelbaseBookingService } from '../../insurance/application/wheelbase-booking.service';
 import { wheelbaseClaimService } from '../../insurance/application/wheelbase-claim.service';
+import { wheelbaseCalendarService } from '../../insurance/application/wheelbase-calendar.service';
 import { CLAIM_STATUSES } from '../../insurance/infrastructure/wheelbase-reservation.model';
 import { wheelbaseInsuranceService } from '../../insurance/application/wheelbase-insurance.service';
 
@@ -132,6 +133,31 @@ router.patch(
   }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, await wheelbaseClaimService.update(req.principal!.hubId!, req.params.id, req.principal!.userId, req.body));
+  }),
+);
+
+// Calendar blocks on the city's own cars (maintenance, personal use), kept in Wheelbase so every channel stops selling those days.
+const carParam = z.object({ vehicleId: z.string().trim().min(1).max(64) });
+router.get(
+  '/hub/cars/:vehicleId/blocks',
+  validate({ params: carParam }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseCalendarService.list(req.principal!.hubId!, req.params.vehicleId));
+  }),
+);
+router.post(
+  '/hub/cars/:vehicleId/blocks',
+  validate({ params: carParam, body: z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(2).max(120) }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseCalendarService.create(req.principal!.hubId!, req.params.vehicleId, req.body));
+  }),
+);
+router.delete(
+  '/hub/cars/:vehicleId/blocks/:blockId',
+  validate({ params: carParam.extend({ blockId: z.coerce.number().int().positive() }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseCalendarService.remove(req.principal!.hubId!, req.params.vehicleId, Number(req.params.blockId)));
   }),
 );
 

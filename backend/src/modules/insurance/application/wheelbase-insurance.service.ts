@@ -232,11 +232,7 @@ export const wheelbaseInsuranceService = {
       while (next < cars.length) {
         const car = cars[next++];
         try {
-          // The Partner API reads the booking source of truth, turnaround days included.
-          const ranges = (await wheelbaseApi.availability(car.wheelbase.rentalId, from, to)).unavailable.map((u) => ({ from: u.start_date.slice(0, 10), to: u.end_date.slice(0, 10) }));
-          const keys = new Set<string>();
-          for (const r of ranges) for (const k of dayKeys(new Date(`${r.from}T00:00:00Z`), new Date(`${r.to}T00:00:00Z`))) if (k >= from) keys.add(k);
-          await availabilityService.syncExternalDays(car._id, [...keys], CALENDAR_REF);
+          await this.refreshCarCalendar(car._id, car.wheelbase.rentalId, from, to);
           out.calendars += 1;
         } catch (err) {
           out.calendarErrors += 1;
@@ -245,6 +241,14 @@ export const wheelbaseInsuranceService = {
       }
     };
     await Promise.all(Array.from({ length: Math.min(CALENDAR_CONCURRENCY, cars.length) }, worker));
+  },
+
+  /** Copies one car's taken days from Wheelbase; the Partner API reads the booking source of truth, turnaround days included. */
+  async refreshCarCalendar(vehicleId: string, rentalId: number, from: string, to: string): Promise<void> {
+    const ranges = (await wheelbaseApi.availability(rentalId, from, to)).unavailable.map((u) => ({ from: u.start_date.slice(0, 10), to: u.end_date.slice(0, 10) }));
+    const keys = new Set<string>();
+    for (const r of ranges) for (const k of dayKeys(new Date(`${r.from}T00:00:00Z`), new Date(`${r.to}T00:00:00Z`))) if (k >= from) keys.add(k);
+    await availabilityService.syncExternalDays(vehicleId, [...keys], CALENDAR_REF);
   },
 
   /** Records a failed read and alerts staff once, when the last good read is older than they allow. */

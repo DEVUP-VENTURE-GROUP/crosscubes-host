@@ -8,6 +8,7 @@ import { HostCalendar } from '~/features/host/components/host-calendar';
 import { HubWheelbaseBookings } from '~/features/hub/wheelbase-bookings';
 import { useMyHubInsurance } from '~/features/hub/api';
 import { HandoverChecklist } from '~/features/hub/handover-checklist';
+import { CarBlocks } from '~/features/hub/car-blocks';
 
 type Tab = 'bookings' | 'calendar';
 
@@ -36,7 +37,10 @@ export default function HostTripsPage() {
       />
 
       {tab === 'calendar' ? (
-        <HostCalendar />
+        <>
+          <CarBlocks />
+          <HostCalendar />
+        </>
       ) : (
         <>
           <HandoverChecklist />
