@@ -7,8 +7,7 @@ import type { Vehicle } from '../types';
 import { VehicleRating, FleetBadge } from './vehicle-rating';
 import { formatMoney } from '@/lib/utils/format';
 
-// `dense` fits three cards across a phone: below the sm breakpoint only the photo, name and price show.
-export function VehicleCard({ vehicle, className, dense = false }: { vehicle: Vehicle; className?: string; dense?: boolean }) {
+export function VehicleCard({ vehicle, className }: { vehicle: Vehicle; className?: string }) {
   const cover = vehicle.photos?.find((p) => p.isCover)?.url ?? vehicle.photos?.[0]?.url;
   const d = vehicle.listing.delivery;
   const hasDelivery = d && (d.airport || d.home || d.hotel || d.business);
@@ -37,23 +36,23 @@ export function VehicleCard({ vehicle, className, dense = false }: { vehicle: Ve
             </div>
           )}
 
-          <div className={cn("absolute end-2 top-2 z-20", dense && "max-sm:end-1 max-sm:top-1")}>
-            <WishlistButton vehicleId={vehicle._id} className={cn("h-8 w-8 [&_svg]:h-4 [&_svg]:w-4", dense && "max-sm:h-6 max-sm:w-6 max-sm:[&_svg]:h-3 max-sm:[&_svg]:w-3")} />
+          <div className={"absolute end-2 top-2 z-20"}>
+            <WishlistButton vehicleId={vehicle._id} className={"h-8 w-8 [&_svg]:h-4 [&_svg]:w-4"} />
           </div>
         </div>
 
-        <div className={cn("relative z-20 flex flex-1 flex-col gap-2 p-3 sm:p-4", dense && "max-sm:gap-1 max-sm:p-2")}>
+        <div className={"relative z-20 flex flex-1 flex-col gap-2 p-3 sm:p-4"}>
           <div className="flex items-start justify-between gap-2">
-            <h3 className={cn("display min-w-0 truncate text-base font-bold leading-snug text-foreground transition-colors group-hover:text-primary", dense && "max-sm:text-xs")}>
+            <h3 className={"display min-w-0 truncate text-base font-bold leading-snug text-foreground transition-colors group-hover:text-primary"}>
               {vehicle.make} {vehicle.model}
             </h3>
-            <VehicleRating vehicle={vehicle} className={cn("mt-0.5 shrink-0 text-xs leading-none", dense && "max-sm:hidden")} />
+            <VehicleRating vehicle={vehicle} className={"mt-0.5 shrink-0 text-xs leading-none"} />
           </div>
-          <p className={cn("truncate text-label text-muted-foreground", dense && "max-sm:hidden")}>
+          <p className={"truncate text-label text-muted-foreground"}>
             {[vehicle.year, vehicle.location.city, vehicle.seats && `${vehicle.seats} seats`, vehicle.transmission && vehicle.transmission.charAt(0).toUpperCase() + vehicle.transmission.slice(1)].filter(Boolean).join(' · ')}
           </p>
           {(vehicle.fleetOwned || vehicle.hostIsSuperhost || vehicle.listing.instantBook || hasDelivery || vehicle.fuelType === 'ev') && (
-            <div className={cn("flex flex-wrap gap-1.5", dense && "max-sm:hidden")}>
+            <div className={"flex flex-wrap gap-1.5"}>
               {vehicle.fleetOwned && <FleetBadge className="px-2 py-0.5" />}
               {vehicle.hostIsSuperhost && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">
@@ -75,12 +74,12 @@ export function VehicleCard({ vehicle, className, dense = false }: { vehicle: Ve
               )}
             </div>
           )}
-          <div className={cn("mt-auto flex items-center gap-2 border-t border-border/60 pt-3", dense && "max-sm:border-0 max-sm:pt-0")}>
+          <div className={"mt-auto flex items-center gap-2 border-t border-border/60 pt-3"}>
             <div className="flex min-w-0 flex-1 items-baseline gap-1">
-              <span className={cn("numeric text-xl font-bold text-foreground", dense && "max-sm:text-sm")}>{formatMoney({ amount: vehicle.pricing.dailyPrice, currency: vehicle.pricing.currency })}</span>
-              <span className={cn("text-label text-muted-foreground", dense && "max-sm:text-[10px]")}>/ day</span>
+              <span className={"numeric text-xl font-bold text-foreground"}>{formatMoney({ amount: vehicle.pricing.dailyPrice, currency: vehicle.pricing.currency })}</span>
+              <span className={"text-label text-muted-foreground"}>/ day</span>
             </div>
-            <CompareButton vehicleId={vehicle._id} className={cn(dense && "max-sm:hidden")} />
+            <CompareButton vehicleId={vehicle._id} />
           </div>
         </div>
       </article>

@@ -152,16 +152,19 @@ export default function HomePage() {
           </div>
 
           {trending.isLoading ? (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-40 rounded-lg sm:h-80" />
+            <div className="-mx-4 flex gap-3 overflow-hidden px-4 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-6 sm:px-0 lg:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-80 w-[78%] shrink-0 rounded-lg sm:w-auto" />
               ))}
             </div>
           ) : trending.data && trending.data.length > 0 ? (
             <>
-                            <div className="grid grid-cols-3 gap-2 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
+              {/* Phones swipe one row of big cards; tablets show two per row, desktops three. */}
+              <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 hide-scrollbar sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-6 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-3">
                 {trending.data.map((v) => (
-                  <VehicleCard key={v._id} vehicle={v} dense />
+                  <div key={v._id} className="w-[78%] shrink-0 snap-start sm:w-auto">
+                    <VehicleCard vehicle={v} />
+                  </div>
                 ))}
               </div>
               <div>
