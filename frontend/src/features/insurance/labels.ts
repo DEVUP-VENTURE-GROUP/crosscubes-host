@@ -39,8 +39,19 @@ export const RESERVATION_TONE: Record<ReservationState, 'success' | 'muted' | 'w
 };
 
 const dayOf = (d: string) => d.slice(0, 10);
-/** Pickup and return on the same day: a 0-hour trip Wheelbase charges as one day. */
-export const isSameDayTrip = (p: { start: string; end: string }) => dayOf(p.start) === dayOf(p.end);
+type TripTimes = { period: { start: string; end: string }; times?: { start?: string; end?: string } };
+const clock = (t: string) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m || 0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
+/**
+ * A same-day trip is fine with real hours (a day rental). It is a problem only when the return is at or before
+ * pickup (0 hours); until Wheelbase's times are read, a same-day trip is flagged to check.
+ */
+export function tripTimeIssue(r: TripTimes): { kind: 'zero' | 'check'; text: string } | null {
+  if (dayOf(r.period.start) !== dayOf(r.period.end)) return null;
+  if (!r.times?.start || !r.times?.end) return { kind: 'check', text: 'Same-day: check the times' };
+  return r.times.end <= r.times.start ? { kind: 'zero', text: '0-hour trip' } : null;
+}
+/** "7:00 AM – 7:00 PM" for a trip whose times are known. */
+export const tripHours = (r: TripTimes) => (r.times?.start && r.times?.end ? `${clock(r.times.start)} – ${clock(r.times.end)}` : '');
 /** The trip's dates were edited in Wheelbase's checkout after the guest picked them on CrossCubes. */
 export const datesChangedInCheckout = (r: { bookedPeriod?: { start: string; end: string }; period: { start: string; end: string } }) =>
   !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));

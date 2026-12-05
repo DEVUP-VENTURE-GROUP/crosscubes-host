@@ -19,6 +19,7 @@ const STATE: Record<WbTrip['state'], { label: string; tone: string; next: string
 };
 
 const usd = (cents: number, currency: string) => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+const hour = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return new Date(2000, 0, 1, h, m || 0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
 const dateText = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 /** Trips the guest booked on CrossCubes through Wheelbase; renders nothing while there are none. */
@@ -85,7 +86,7 @@ export function WheelbaseTrips() {
                   <p className="font-semibold">{t.car}</p>
                   <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.tone)}>{s.label}</span>
                 </div>
-                <p className="text-sm text-muted-foreground">{dateText(t.start)} → {dateText(t.end)} · Booking #{t.id}</p>
+                <p className="text-sm text-muted-foreground">{dateText(t.start)}{t.times ? `, ${hour(t.times.start)}` : ''} → {dateText(t.end)}{t.times ? `, ${hour(t.times.end)}` : ''} · Booking #{t.id}</p>
                 {t.money && (
                   <p className="text-sm">
                     Total {usd(t.money.totalCents, t.currency)}
@@ -94,9 +95,9 @@ export function WheelbaseTrips() {
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">{s.next}</p>
-                {t.sameDay && (t.state === 'pending' || t.state === 'active') && (
+                {t.zeroHour && (t.state === 'pending' || t.state === 'active') && (
                   <p className="rounded bg-warning/10 px-2 py-1 text-sm text-warning">
-                    Pickup and return are at the same time, which gives you no time with the car. {t.state === 'pending' ? 'Continue checkout and set your return to a later day.' : 'Contact us so we can fix your return date.'}
+                    Your return time is at or before your pickup time, which gives you no time with the car. {t.state === 'pending' ? 'Continue checkout and set your return to a later day.' : 'Contact us so we can fix your return date.'}
                   </p>
                 )}
                 {!t.checkoutOpen && (t.state === 'pending' || t.state === 'active') && t.licenceCleared != null && (
@@ -117,7 +118,8 @@ export function WheelbaseTrips() {
                         : `Your ${usd(t.deposit.amountCents, t.currency)} deposit was released.`}
                   </p>
                 )}
-                {t.datesChanged && !t.sameDay && t.bookedStart && t.bookedEnd && (
+                {t.mileage?.used ? <p className="text-xs text-muted-foreground">{t.mileage.used} miles driven</p> : null}
+                {t.datesChanged && !t.zeroHour && t.bookedStart && t.bookedEnd && (
                   <p className="text-xs text-muted-foreground">
                     Dates changed in Wheelbase checkout: you picked {dateText(t.bookedStart)} → {dateText(t.bookedEnd)}.
                   </p>

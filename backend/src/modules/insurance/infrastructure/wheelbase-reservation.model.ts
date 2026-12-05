@@ -42,6 +42,10 @@ export interface WheelbaseReservationDoc {
   sourceCreatedAt?: Date;
   /** Where the row came from; older rows came through the retired Zapier feed. */
   source?: 'zapier' | 'api';
+  /** Pickup and return times (HH:MM) from Wheelbase's booking report; a same-day trip is fine when these differ. */
+  times?: { start: string; end: string };
+  /** Odometer at pickup and return, and miles used, from Wheelbase's booking report. */
+  mileage?: { out: number; in: number; used: number };
   /** The dates the guest picked on CrossCubes; Wheelbase's checkout lets them be edited afterwards. */
   bookedPeriod?: { start: Date; end: Date };
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
@@ -110,6 +114,8 @@ const schema = new Schema<WheelbaseReservationDoc>(
     },
     deposit: { status: String, amountCents: Number, claimedCents: Number, outstanding: Boolean, overdue: Boolean, daysHeld: Number, readAt: Date },
     bookedPeriod: { start: Date, end: Date },
+    times: { start: String, end: String },
+    mileage: { out: Number, in: Number, used: Number },
     sameDayFixAt: Date,
     money: {
       subtotalCents: Number,

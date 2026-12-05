@@ -15,7 +15,7 @@ import { riskService, type RiskContextInput } from '../../risk/application/risk.
 import { wheelbaseApi, wheelbaseApiConfigured, WheelbaseApiError, type Money, type WbBooking, type WbDelivery, type WbPaymentEntry, type WbPayoutEntry, type WbQuote } from '../infrastructure/wheelbase-api.client';
 import { WheelbaseSyncStateModel } from '../infrastructure/wheelbase-sync-state.model';
 import { WheelbaseReservationModel, type WheelbaseMoney, type WheelbaseReservationDoc } from '../infrastructure/wheelbase-reservation.model';
-import { wheelbaseReservationService, reservationState, isDraft, isSameDay, datesChanged } from './wheelbase-reservation.service';
+import { wheelbaseReservationService, reservationState, isDraft, isSameDay, isZeroHour, datesChanged } from './wheelbase-reservation.service';
 import { isInsuredForBooking, wheelbaseInsuranceService } from './wheelbase-insurance.service';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -330,7 +330,9 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     status: r.status,
     state: r.state,
     checkoutOpen: r.state === 'pending' && isDraft(r.status),
-    sameDay: isSameDay(r.period),
+    zeroHour: isZeroHour(r),
+    times: r.times ?? null,
+    mileage: r.mileage ?? null,
     licenceCleared: r.driverCheck ? r.driverCheck.cleared : null,
     deposit: r.deposit ? { status: r.deposit.status, amountCents: r.deposit.amountCents, claimedCents: r.deposit.claimedCents, outstanding: r.deposit.outstanding } : null,
     datesChanged: datesChanged(r),
@@ -388,6 +390,52 @@ export const wheelbaseBookingService = {
     return rows.length;
   },
 
+  /**
+   * From Wheelbase's booking report: each trip's pickup and return times and mileage, and, for a booking made on
+   * Wheelbase directly, the CrossCubes account with the same confirmed email, so it shows in that guest's My bookings.
+   * Recent and upcoming trips on every read; all time on the first. Needs Reports; skipped quietly without it.
+   */
+  async syncBookingDetails(now = new Date()): Promise<number | null> {
+    if (!wheelbaseApiConfigured()) return null;
+    const state = await WheelbaseSyncStateModel.findById('wheelbase').select('lastDetailsFullAt').lean<{ lastDetailsFullAt?: Date }>();
+    const from = state?.lastDetailsFullAt ? new Date(now.getTime() - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10) : '2020-01-01';
+    let rows: Awaited<ReturnType<typeof wheelbaseApi.bookingReport>>;
+    try {
+      rows = await wheelbaseApi.bookingReport(from);
+    } catch (err) {
+      if (err instanceof WheelbaseApiError && err.status === 403) return null;
+      throw err;
+    }
+    const ids = rows.map((r) => String(r.id));
+    const unlinked = new Set(
+      (await WheelbaseReservationModel.find({ _id: { $in: ids }, userId: { $exists: false } }).select('_id').lean<{ _id: string }[]>()).map((r) => r._id),
+    );
+    const emails = [...new Set(rows.filter((r) => unlinked.has(String(r.id)) && r.renter?.email).map((r) => r.renter!.email!.trim().toLowerCase()))];
+    // Only a confirmed email links a booking, so nobody sees another person's trip by signing up with their address.
+    const accounts = new Map(
+      (emails.length ? await UserModel.find({ email: { $in: emails }, emailVerified: true, deletedAt: null }).select('_id email').lean<{ _id: string; email: string }[]>() : []).map((u) => [u.email.toLowerCase(), u._id]),
+    );
+    const ops = rows.map((r) => {
+      const $set: Record<string, unknown> = {};
+      const st = r.dates?.start_time?.value;
+      const et = r.dates?.end_time?.value;
+      if (st && et) $set.times = { start: st.slice(0, 5), end: et.slice(0, 5) };
+      if (r.usage) $set.mileage = { out: r.usage.mileage_out ?? 0, in: r.usage.mileage_in ?? 0, used: r.usage.mileage_used ?? 0 };
+      const owner = unlinked.has(String(r.id)) && r.renter?.email ? accounts.get(r.renter.email.trim().toLowerCase()) : undefined;
+      if (owner) $set.userId = owner;
+      return { updateOne: { filter: { _id: String(r.id) }, update: { $set } } };
+    }).filter((o) => Object.keys(o.updateOne.update.$set).length);
+    if (ops.length) await WheelbaseReservationModel.bulkWrite(ops, { ordered: false });
+    if (!state?.lastDetailsFullAt) await WheelbaseSyncStateModel.updateOne({ _id: 'wheelbase' }, { $set: { lastDetailsFullAt: now } }, { upsert: true });
+
+    // With times known, a 0-hour CrossCubes request can now be corrected.
+    const zero = await WheelbaseReservationModel.find({ _id: { $in: ids }, state: 'pending', userId: { $exists: true }, sameDayFixAt: { $exists: false }, 'times.start': { $exists: true } })
+      .select('_id period times')
+      .lean<Pick<WheelbaseReservationDoc, '_id' | 'period' | 'times'>[]>();
+    for (const r of zero) if (isZeroHour(r)) await this.fixSameDay(r._id, now);
+    return rows.length;
+  },
+
   async syncBookings(now = new Date()): Promise<{ bookings: number; changed: number; full: boolean } | null> {
     if (!wheelbaseApiConfigured()) return null;
     const state = await WheelbaseSyncStateModel.findById('wheelbase').select('lastBookingsFullAt').lean<{ lastBookingsFullAt?: Date }>();
@@ -420,7 +468,6 @@ export const wheelbaseBookingService = {
         // A failed payments read keeps the last known refund rather than failing the booking.
         const money = withFlows(extra.money, await moneyFlows(input.reservationId, hadMoney, known.get(input.reservationId)?.money));
         await wheelbaseReservationService.ingest(input, { ...extra, money }, now);
-        if (isSameDay({ start: input.from, end: input.to })) await this.fixSameDay(input.reservationId, now);
       } catch (err) {
         logger.warn({ reservationId: input.reservationId, err: (err as Error).message }, 'wheelbase booking ingest failed');
       }
@@ -570,8 +617,8 @@ export const wheelbaseBookingService = {
 
   /** The guest's own trips booked on CrossCubes, newest pickup first. */
   /**
-   * A request whose return is the same day as pickup (Wheelbase's checkout lets the guest edit dates) is a 0-hour trip
-   * charged as one day. For a booking made on CrossCubes that is still a request, the return moves to the next day at
+   * A request whose return is the same day as pickup and at or before the pickup time (Wheelbase's checkout lets the
+   * guest edit dates and times) is a 0-hour trip charged as one day; a same-day rental with real hours is left alone. For a booking made on CrossCubes that is still a request, the return moves to the next day at
    * the same time: the price does not change and the guest gets the day they pay for. Tried once per booking; confirmed
    * trips cannot be changed through the API, so the hub is shown the problem instead.
    */
@@ -579,11 +626,11 @@ export const wheelbaseBookingService = {
     if (!wheelbaseApiConfigured()) return false;
     // Claimed before calling Wheelbase, so two reads at once cannot both change the booking.
     const r = await WheelbaseReservationModel.findOneAndUpdate(
-      { _id: reservationId, state: 'pending', userId: { $exists: true }, sameDayFixAt: { $exists: false } },
+      { _id: reservationId, state: 'pending', userId: { $exists: true }, sameDayFixAt: { $exists: false }, 'times.start': { $exists: true } },
       { $set: { sameDayFixAt: now } },
       { new: false },
     ).lean<WheelbaseReservationDoc>();
-    if (!r || !isSameDay(r.period)) return false;
+    if (!r || !isZeroHour(r)) return false;
     const start = r.period.start.toISOString().slice(0, 10);
     const nextDay = new Date(Date.parse(`${start}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     try {
@@ -621,7 +668,6 @@ export const wheelbaseBookingService = {
           const paid = (extra.money?.paidCents ?? 0) > 0;
           const money = withFlows(extra.money, await moneyFlows(r._id, paid, r.money));
           await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
-          if (isSameDay({ start: input.from, end: input.to })) await this.fixSameDay(r._id, now);
           // Who may drive is only worth reading once the guest has submitted checkout.
           if (!isDraft(input.status)) await readDrivers(r._id, now).catch((err: Error) => logger.warn({ reservationId: r._id, err: err.message }, 'wheelbase drivers read failed'));
         }
@@ -698,11 +744,11 @@ export const wheelbaseBookingService = {
       throw new ConflictError(isDraft(r.status) ? 'The guest hasn’t finished checkout yet, so there is nothing to answer.' : 'Only a request waiting for an answer can be approved or declined.', 'NOT_PENDING');
     }
     if (action === 'cancel' && r.state !== 'active' && r.state !== 'pending') throw new ConflictError('This booking is already closed.', 'BOOKING_CLOSED');
-    if (action === 'approve' && isSameDay(r.period)) {
+    if (action === 'approve' && isZeroHour(r)) {
       // A 0-hour trip is never approved: the guest pays a day but the agreement gives them no time. One fix is tried first.
       const fixed = await this.fixSameDay(reservationId);
       if (!fixed) {
-        throw new ConflictError('Pickup and return are at the same time on this request. Decline it with a note, or change the return date in Wheelbase first.', 'SAME_DAY_TRIP');
+        throw new ConflictError('The return time is at or before the pickup time on this request. Decline it with a note, or change the return date in Wheelbase first.', 'SAME_DAY_TRIP');
       }
     }
     let b: WbBooking;

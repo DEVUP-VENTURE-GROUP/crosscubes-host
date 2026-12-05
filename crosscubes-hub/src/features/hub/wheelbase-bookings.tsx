@@ -8,7 +8,7 @@ import { ErrorState } from '@/components/ui/states';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api/types';
-import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, depositLabel } from '@/features/insurance/labels';
+import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, tripTimeIssue, tripHours, datesChangedInCheckout, depositLabel } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, CLAIM_LABEL, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
@@ -114,14 +114,15 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                         {b.renterName ? <span className="text-muted-foreground"> · {b.renterName}</span> : null}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground tabular-nums">
-                        {reservationDates(b.period.start, b.period.end)} · {reservationAmount(m?.totalCents ?? b.amountCents, b.currency)}
+                        {reservationDates(b.period.start, b.period.end)}{tripHours(b) ? ` (${tripHours(b)})` : ''} · {reservationAmount(m?.totalCents ?? b.amountCents, b.currency)}
+                        {b.mileage?.used ? ` · ${b.mileage.used} miles` : ''}
                         {m?.paidCents ? ` · paid ${reservationAmount(m.paidCents, b.currency)}` : ''}
                         {m?.refundedCents ? ` · refunded ${reservationAmount(m.refundedCents, b.currency)}` : ''}
                         {b.userId ? ' · booked on CrossCubes' : ''} · #{b._id}
                       </span>
                     </span>
                     {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
-                    {(b.state === 'pending' || b.state === 'active') && isSameDayTrip(b.period) && <Badge tone="destructive">Same-day return</Badge>}
+                    {(() => { const t = (b.state === 'pending' || b.state === 'active') ? tripTimeIssue(b) : null; return t ? <Badge tone={t.kind === 'zero' ? 'destructive' : 'warning'}>{t.text}</Badge> : null; })()}
                     {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
                     {(() => { const d = depositLabel(b.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : null; })()}
                     {b.claim?.status && b.claim.status !== 'closed' && (
@@ -135,8 +136,8 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                         <Button
                           size="sm"
                           loading={busy}
-                          disabled={isSameDayTrip(b.period)}
-                          title={isSameDayTrip(b.period) ? 'Pickup and return are at the same time. Decline with a note, or change the return in Wheelbase first.' : undefined}
+                          disabled={tripTimeIssue(b)?.kind === 'zero'}
+                          title={tripTimeIssue(b)?.kind === 'zero' ? 'The return time is at or before pickup. Decline with a note, or change the return in Wheelbase first.' : undefined}
                           onClick={() => void ask(b, 'approve')}
                         >
                           Approve

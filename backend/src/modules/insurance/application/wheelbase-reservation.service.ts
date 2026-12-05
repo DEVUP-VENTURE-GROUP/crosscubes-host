@@ -48,8 +48,11 @@ export interface ReservationExtra {
 }
 
 const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
-/** Pickup and return on the same calendar day: Wheelbase hands cars over and back at the same time, so this is a 0-hour trip. */
+/** Pickup and return on the same calendar day. Fine for a day rental; see isZeroHour for the real problem. */
 export const isSameDay = (p: { start: Date | string; end: Date | string }): boolean => dayOf(p.start) === dayOf(p.end);
+/** Same day and the return time is at or before pickup: the guest pays a day but gets no time. Needs the report's times. */
+export const isZeroHour = (r: { period: { start: Date | string; end: Date | string }; times?: { start?: string; end?: string } }): boolean =>
+  isSameDay(r.period) && !!r.times?.start && !!r.times?.end && r.times.end <= r.times.start;
 /** The trip's dates in Wheelbase no longer match what the guest picked on CrossCubes. */
 export const datesChanged = (r: { bookedPeriod?: { start: Date | string; end: Date | string }; period: { start: Date | string; end: Date | string } }): boolean =>
   !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));

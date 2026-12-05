@@ -12,6 +12,8 @@ export interface WheelbaseSyncStateDoc {
   staleAlertedAt?: Date;
   /** Last read of every booking; reads in between cover only recent and upcoming trips. */
   lastBookingsFullAt?: Date;
+  /** First read of the booking report over all time; later reads cover recent trips only. */
+  lastDetailsFullAt?: Date;
 }
 
 const schema = new Schema<WheelbaseSyncStateDoc>(
@@ -27,6 +29,7 @@ const schema = new Schema<WheelbaseSyncStateDoc>(
     },
     staleAlertedAt: Date,
     lastBookingsFullAt: Date,
+    lastDetailsFullAt: Date,
   },
   { collection: 'wheelbase_sync_state', versionKey: false },
 );

@@ -475,6 +475,8 @@ export interface WheelbaseReservationRow {
   userId?: string;
   listingName?: string;
   bookedPeriod?: { start: string; end: string };
+  times?: { start: string; end: string };
+  mileage?: { out: number; in: number; used: number };
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
   claim?: { status?: string; deadline?: string; wheelbaseClaimNumber?: string };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };

@@ -16,7 +16,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { DataTable, type Column } from '@/features/admin/components/data-table';
 import { adminApi, type WheelbaseCarRow, type WheelbaseListingRow, type WheelbaseOverview, type WheelbaseReservationRow } from '@/features/admin/api';
-import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, depositLabel, type InsuranceStatus } from '@/features/insurance/labels';
+import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, tripTimeIssue, datesChangedInCheckout, depositLabel, type InsuranceStatus } from '@/features/insurance/labels';
 import { ApiError } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/utils/format';
 
@@ -248,7 +248,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
       cell: (r) => (
         <span className="flex flex-wrap gap-1">
           {isDraft(r) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[r.state]}>{RESERVATION_LABEL[r.state]}</Badge>}
-          {(r.state === 'pending' || r.state === 'active') && isSameDayTrip(r.period) && <Badge tone="destructive">Same-day return</Badge>}
+          {(() => { const t = (r.state === 'pending' || r.state === 'active') ? tripTimeIssue(r) : null; return t ? <Badge tone={t.kind === 'zero' ? 'destructive' : 'warning'}>{t.text}</Badge> : null; })()}
           {datesChangedInCheckout(r) && <Badge tone="warning">Dates changed in checkout</Badge>}
           {r.claim?.status && r.claim.status !== 'closed' && <Badge tone={r.claim.status === 'reported' ? 'destructive' : 'warning'}>Claim: {r.claim.status.replace(/_/g, ' ')}</Badge>}
         </span>

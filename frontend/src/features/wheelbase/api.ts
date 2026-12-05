@@ -71,8 +71,10 @@ export interface WbTrip {
   state: 'pending' | 'active' | 'completed' | 'cancelled';
   /** Wheelbase opened checkout but the guest has not submitted it yet. */
   checkoutOpen: boolean;
-  /** Pickup and return on the same day: a 0-hour trip. */
-  sameDay: boolean;
+  /** Return at or before pickup on the same day: a 0-hour trip. */
+  zeroHour: boolean;
+  times: { start: string; end: string } | null;
+  mileage: { out: number; in: number; used: number } | null;
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean } | null;
   /** Whether everyone on the trip has passed Wheelbase's licence check, as last read; null before the first read. */
   licenceCleared: boolean | null;

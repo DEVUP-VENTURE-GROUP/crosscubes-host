@@ -175,6 +175,7 @@ export const wheelbaseInsuranceService = {
         // Deposits come from a separate report, so a failure there never holds back the bookings read.
         await wheelbaseBookingService.syncDeposits(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase deposits read failed'));
         await wheelbaseClaimService.remindDue(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase claim reminders failed'));
+        await wheelbaseBookingService.syncBookingDetails(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase booking report read failed'));
       } catch (err) {
         out.bookings = null;
         logger.warn({ err: (err as Error).message }, 'wheelbase bookings read failed');

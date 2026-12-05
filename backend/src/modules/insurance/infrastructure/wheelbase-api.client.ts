@@ -152,6 +152,13 @@ export interface WbCalendarBlock {
   reason?: string;
 }
 
+export interface WbBookingReportRow {
+  id: number;
+  renter?: { email?: string };
+  dates?: { start_date?: string; end_date?: string; start_time?: { value?: string }; end_time?: { value?: string } };
+  usage?: { mileage_out?: number; mileage_in?: number; mileage_used?: number };
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -353,6 +360,16 @@ export const wheelbaseApi = {
   calendarBlocks: async (listingId: number) => (await mcpTool<{ data: WbCalendarBlock[] }>('list_calendar_blocks', { listing_id: listingId })).data,
   createCalendarBlock: (listingId: number, from: string, to: string, reason: string) => mcpTool<unknown>('create_calendar_block', { listing_id: listingId, from, to, reason }),
   deleteCalendarBlock: (listingId: number, blockId: number) => mcpTool<unknown>('delete_calendar_block', { listing_id: listingId, block_id: blockId }),
+  /** Booking report rows for trips starting on or after a day: times, mileage and the renter's email. Needs Reports. */
+  async bookingReport(tripStartFrom: string, maxPages = 30): Promise<WbBookingReportRow[]> {
+    const out: WbBookingReportRow[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await call<{ data: WbBookingReportRow[] }>('GET', '/v1/reports/bookings', { query: { trip_start_from: tripStartFrom, page, page_size: 100 } });
+      out.push(...r.data);
+      if (r.data.length < 100) break;
+    }
+    return out;
+  },
   drivers: async (bookingId: number) => (await mcpTool<{ data: WbDriver[] }>('get_booking_drivers', { booking_id: bookingId })).data,
   updateDates: (bookingId: number, body: { start_date?: string; end_date?: string }) => call<WbBooking>('PATCH', `/v1/bookings/${bookingId}`, { body }),
   transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>

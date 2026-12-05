@@ -40,6 +40,8 @@ export interface MyHubWheelbaseBooking {
   userId?: string;
   bookedPeriod?: { start: string; end: string };
   driverCheck?: { cleared: boolean; checkedAt: string };
+  times?: { start: string; end: string };
+  mileage?: { out: number; in: number; used: number };
   deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
   claim?: { status?: ClaimStatus; description?: string; deadline?: string; wheelbaseClaimNumber?: string; history?: { status: ClaimStatus; at: string; note?: string }[] };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
