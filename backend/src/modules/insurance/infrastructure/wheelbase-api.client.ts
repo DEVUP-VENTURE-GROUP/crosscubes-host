@@ -130,6 +130,19 @@ export interface WbPayoutEntry {
   amount: Money;
 }
 
+export interface WbDepositRow {
+  booking: { id: number; status: string };
+  amount: Money;
+  claimed_amount: Money;
+  status: string;
+  outstanding: boolean;
+  overdue: boolean;
+  days_since_trip_end: number | null;
+  days_held: number;
+  max_hold_days: number;
+  over_max_hold: boolean;
+}
+
 export interface WbCustomer {
   id: number;
   managed_by: 'dealer' | 'marketplace';
@@ -318,6 +331,16 @@ export const wheelbaseApi = {
     idempotencyKey: string,
   ) => call<WbBooking>('POST', '/v1/bookings', { body, idempotencyKey }),
   checkoutLink: (bookingId: number, type: 'booking' | 'payment') => call<{ type: string; url: string; expires_at: string }>('POST', `/v1/bookings/${bookingId}/links`, { body: { type } }),
+  /** Every security deposit on the dealer's bookings; needs the Reports permission. Capped so a huge account cannot run away. */
+  async securityDeposits(maxPages = 20): Promise<WbDepositRow[]> {
+    const out: WbDepositRow[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await call<{ data: WbDepositRow[] }>('GET', '/v1/reports/security-deposits', { query: { page, page_size: 100 } });
+      out.push(...r.data);
+      if (r.data.length < 100) break;
+    }
+    return out;
+  },
   drivers: async (bookingId: number) => (await mcpTool<{ data: WbDriver[] }>('get_booking_drivers', { booking_id: bookingId })).data,
   updateDates: (bookingId: number, body: { start_date?: string; end_date?: string }) => call<WbBooking>('PATCH', `/v1/bookings/${bookingId}`, { body }),
   transition: (bookingId: number, action: 'approve' | 'decline' | 'cancel', body: { reason?: string; notify?: boolean }) =>

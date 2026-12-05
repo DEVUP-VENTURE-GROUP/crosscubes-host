@@ -45,6 +45,17 @@ export const isSameDayTrip = (p: { start: string; end: string }) => dayOf(p.star
 export const datesChangedInCheckout = (r: { bookedPeriod?: { start: string; end: string }; period: { start: string; end: string } }) =>
   !!r.bookedPeriod && (dayOf(r.bookedPeriod.start) !== dayOf(r.period.start) || dayOf(r.bookedPeriod.end) !== dayOf(r.period.end));
 
+export interface DepositState { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue?: boolean }
+/** A deposit in words, and how urgent it is: claimed money, an overdue release, a hold, or done. */
+export function depositLabel(d: DepositState | null | undefined): { text: string; tone: 'destructive' | 'warning' | 'default' | 'muted' } | null {
+  if (!d || !d.amountCents) return null;
+  const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
+  if (d.claimedCents > 0) return { text: `Deposit: ${usd(d.claimedCents)} claimed`, tone: 'destructive' };
+  if (d.overdue) return { text: `Deposit ${usd(d.amountCents)} overdue for release`, tone: 'warning' };
+  if (d.outstanding) return { text: `Deposit ${usd(d.amountCents)} held`, tone: 'default' };
+  return { text: `Deposit ${usd(d.amountCents)} ${/release/i.test(d.status) ? 'released' : d.status}`, tone: 'muted' };
+}
+
 export const reservationAmount = (cents: number | undefined, currency: string) =>
   cents === undefined ? '–' : (cents / 100).toLocaleString('en-US', { style: 'currency', currency: currency || 'USD' });
 

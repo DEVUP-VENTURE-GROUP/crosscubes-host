@@ -40,6 +40,7 @@ export interface MyHubWheelbaseBooking {
   userId?: string;
   bookedPeriod?: { start: string; end: string };
   driverCheck?: { cleared: boolean; checkedAt: string };
+  deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean };
   money?: { subtotalCents: number; taxCents: number; depositCents: number; totalCents: number; paidCents?: number; balanceCents?: number; refundedCents?: number };
 }
 

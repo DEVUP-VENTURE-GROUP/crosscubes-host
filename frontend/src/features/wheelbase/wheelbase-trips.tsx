@@ -108,6 +108,15 @@ export function WheelbaseTrips() {
                     </p>
                   )
                 )}
+                {t.deposit && t.deposit.amountCents > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {t.deposit.claimedCents > 0
+                      ? `${usd(t.deposit.claimedCents, t.currency)} of your ${usd(t.deposit.amountCents, t.currency)} deposit was used for a damage claim.`
+                      : t.deposit.outstanding
+                        ? `Refundable deposit of ${usd(t.deposit.amountCents, t.currency)} held by Wheelbase; it is released after the trip.`
+                        : `Your ${usd(t.deposit.amountCents, t.currency)} deposit was released.`}
+                  </p>
+                )}
                 {t.datesChanged && !t.sameDay && t.bookedStart && t.bookedEnd && (
                   <p className="text-xs text-muted-foreground">
                     Dates changed in Wheelbase checkout: you picked {dateText(t.bookedStart)} → {dateText(t.bookedEnd)}.

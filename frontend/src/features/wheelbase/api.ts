@@ -73,6 +73,7 @@ export interface WbTrip {
   checkoutOpen: boolean;
   /** Pickup and return on the same day: a 0-hour trip. */
   sameDay: boolean;
+  deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean } | null;
   /** Whether everyone on the trip has passed Wheelbase's licence check, as last read; null before the first read. */
   licenceCleared: boolean | null;
   /** The dates in Wheelbase differ from what the guest picked on CrossCubes. */

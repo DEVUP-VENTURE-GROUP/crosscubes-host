@@ -8,7 +8,7 @@ import { ErrorState } from '@/components/ui/states';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api/types';
-import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout } from '@/features/insurance/labels';
+import { RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, depositLabel } from '@/features/insurance/labels';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useMyHubWheelbaseBookings, useWheelbaseBookingAction, useWheelbaseBookingDocuments, useWheelbaseBookingDrivers, type MyHubWheelbaseBooking, type WheelbaseAction } from './api';
@@ -122,6 +122,7 @@ export function HubWheelbaseBookings({ carName }: { carName: (vehicleId?: string
                     {isDraft(b) ? <Badge tone="muted">Checkout not finished</Badge> : <Badge tone={RESERVATION_TONE[b.state]}>{RESERVATION_LABEL[b.state]}</Badge>}
                     {(b.state === 'pending' || b.state === 'active') && isSameDayTrip(b.period) && <Badge tone="destructive">Same-day return</Badge>}
                     {datesChangedInCheckout(b) && <Badge tone="warning">Dates changed in checkout</Badge>}
+                    {(() => { const d = depositLabel(b.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : null; })()}
                     {(b.state === 'active' || (b.state === 'pending' && !isDraft(b))) && b.driverCheck && (
                       b.driverCheck.cleared ? <Badge tone="success">Licence verified</Badge> : <Badge tone="warning">Licence not verified</Badge>
                     )}

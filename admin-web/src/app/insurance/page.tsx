@@ -16,7 +16,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { DataTable, type Column } from '@/features/admin/components/data-table';
 import { adminApi, type WheelbaseCarRow, type WheelbaseListingRow, type WheelbaseOverview, type WheelbaseReservationRow } from '@/features/admin/api';
-import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, type InsuranceStatus } from '@/features/insurance/labels';
+import { INSURANCE_HELP, INSURANCE_LABEL, INSURANCE_TONE, RESERVATION_LABEL, RESERVATION_TONE, reservationAmount, reservationDates, isSameDayTrip, datesChangedInCheckout, depositLabel, type InsuranceStatus } from '@/features/insurance/labels';
 import { ApiError } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/utils/format';
 
@@ -257,6 +257,7 @@ function WheelbaseBookings({ hubId, cars }: { hubId: string; cars: WheelbaseCarR
     { header: 'Total', numeric: true, cell: (r) => reservationAmount(total(r), r.currency), sortValue: (r) => total(r) ?? 0 },
     { header: 'Paid', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.paidCents, r), sortValue: (r) => r.money?.paidCents ?? 0 },
     { header: 'Refunded', numeric: true, hideOnMobile: true, cell: (r) => money(r.money?.refundedCents, r), sortValue: (r) => r.money?.refundedCents ?? 0 },
+    { header: 'Deposit', hideOnMobile: true, cell: (r) => { const d = depositLabel(r.deposit); return d ? <Badge tone={d.tone}>{d.text}</Badge> : '–'; } },
     { header: 'Wheelbase no.', cell: (r) => r._id, hideOnMobile: true },
   ];
   return (

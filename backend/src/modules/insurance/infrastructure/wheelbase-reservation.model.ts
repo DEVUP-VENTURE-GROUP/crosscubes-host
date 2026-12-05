@@ -43,6 +43,8 @@ export interface WheelbaseReservationDoc {
   bookedPeriod?: { start: Date; end: Date };
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
   sameDayFixAt?: Date;
+  /** The trip's security deposit as Wheelbase reports it: held, released or claimed, and whether release is overdue. */
+  deposit?: { status: string; amountCents: number; claimedCents: number; outstanding: boolean; overdue: boolean; daysHeld: number; readAt: Date };
   /** Whether every driver on the trip has passed Wheelbase's licence check, as last read. */
   driverCheck?: { cleared: boolean; checkedAt: Date };
   /** Last time this one booking was re-read from Wheelbase on demand. */
@@ -79,6 +81,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
     acceptedTerms: { version: String, acceptedAt: Date, ip: String },
     checkedAt: Date,
     driverCheck: { cleared: Boolean, checkedAt: Date },
+    deposit: { status: String, amountCents: Number, claimedCents: Number, outstanding: Boolean, overdue: Boolean, daysHeld: Number, readAt: Date },
     bookedPeriod: { start: Date, end: Date },
     sameDayFixAt: Date,
     money: {

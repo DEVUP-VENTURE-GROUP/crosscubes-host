@@ -16,6 +16,7 @@ const api = {
   payments: jest.fn(),
   updateDates: jest.fn(),
   drivers: jest.fn(),
+  securityDeposits: jest.fn(),
 };
 let configured = true;
 jest.mock('../infrastructure/wheelbase-api.client', () => {
@@ -314,6 +315,33 @@ describe('driver licence checks', () => {
     await wheelbaseBookingService.refreshOpen({ hubId: 'hou' }, NOW);
     expect(api.drivers).toHaveBeenCalledTimes(1);
     expect(api.drivers).toHaveBeenCalledWith(2);
+  });
+});
+
+describe('security deposits', () => {
+  const dep = (id: number, over: Record<string, unknown> = {}) => ({
+    booking: { id, status: 'Completed' }, amount: money(25000), claimed_amount: money(0), status: 'held',
+    outstanding: true, overdue: false, days_since_trip_end: 2, days_held: 4, max_hold_days: 14, over_max_hold: false, ...over,
+  });
+
+  it('copies each booking’s deposit from Wheelbase’s report and counts held, overdue and claimed for HQ', async () => {
+    api.listBookings.mockResolvedValue([booking({ id: 1, status: 'returned' }), booking({ id: 2, status: 'returned' }), booking({ id: 3, status: 'imminent' })]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.securityDeposits.mockResolvedValue([
+      dep(1),
+      dep(2, { status: 'held', overdue: true, days_since_trip_end: 20 }),
+      dep(3, { status: 'claimed', outstanding: false, claimed_amount: money(15000) }),
+      dep(999),
+    ]);
+    expect(await wheelbaseBookingService.syncDeposits(NOW)).toBe(4);
+    expect(await WheelbaseReservationModel.findById('2').lean()).toMatchObject({ deposit: { status: 'held', amountCents: 25000, outstanding: true, overdue: true } });
+    expect(await WheelbaseReservationModel.countDocuments({ _id: '999' })).toBe(0);
+    expect((await wheelbaseReservationService.analytics({}, NOW)).deposits).toEqual({ held: 2, heldCents: 50000, overdue: 1, claimedCents: 15000 });
+  });
+
+  it('does nothing, quietly, with a key that has no Reports permission', async () => {
+    api.securityDeposits.mockRejectedValue(new WheelbaseApiError(403, 'missing scope'));
+    expect(await wheelbaseBookingService.syncDeposits(NOW)).toBeNull();
   });
 });
 

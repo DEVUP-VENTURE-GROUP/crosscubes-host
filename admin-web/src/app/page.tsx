@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2, Landmark } from 'lucide-react';
+import { Users, BadgeCheck, Car, LifeBuoy, TrendingUp, Wallet, Clock, Undo2, Landmark, ShieldCheck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -97,6 +97,7 @@ export default function AdminDashboard() {
           <StatTile tone={data.hosts.pending ? 'warning' : 'default'} emphasis={data.hosts.pending > 0} icon={<BadgeCheck className="h-5 w-5" />} label="Hosts pending" value={data.hosts.pending} href={adminPath('hosts?status=pending')} />
           <StatTile tone={data.vehicles.pendingVerification ? 'warning' : 'default'} emphasis={data.vehicles.pendingVerification > 0} icon={<Car className="h-5 w-5" />} label="Vehicles to verify" value={data.vehicles.pendingVerification} href={adminPath('vehicles?verification=pending')} />
           <StatTile tone={waiting ? 'warning' : 'default'} emphasis={waiting > 0} icon={<Clock className="h-5 w-5" />} label="Requests waiting" value={waiting} sub="Answered by each city’s hub" href={adminPath('insurance')} />
+ <StatTile tone={wbAll.data?.deposits.overdue ? 'warning' : 'default'} emphasis={(wbAll.data?.deposits.overdue ?? 0) > 0} icon={<ShieldCheck className="h-5 w-5" />} label="Deposits held" value={wbAll.data ? formatMoney({ amount: wbAll.data.deposits.heldCents, currency: cur }) : '…'} sub={wbAll.data ? `${wbAll.data.deposits.held} held · ${wbAll.data.deposits.overdue} overdue for release` : ''} href={adminPath('insurance')} />
           <StatTile icon={<Undo2 className="h-5 w-5" />} label="Refunded" value={w ? formatMoney({ amount: w.totals.refundedCents, currency: cur }) : '…'} sub="By Wheelbase, per cancellation policy" href={adminPath('insurance')} />
           <StatTile tone={data.tickets.open ? 'destructive' : 'default'} emphasis={data.tickets.open > 0} icon={<LifeBuoy className="h-5 w-5" />} label="Open tickets" value={data.tickets.open} href={adminPath('support')} />
         </div>

@@ -318,6 +318,7 @@ function guestView(r: WheelbaseReservationDoc, car?: Pick<VehicleDoc, '_id' | 'p
     checkoutOpen: r.state === 'pending' && isDraft(r.status),
     sameDay: isSameDay(r.period),
     licenceCleared: r.driverCheck ? r.driverCheck.cleared : null,
+    deposit: r.deposit ? { status: r.deposit.status, amountCents: r.deposit.amountCents, claimedCents: r.deposit.claimedCents, outstanding: r.deposit.outstanding } : null,
     datesChanged: datesChanged(r),
     bookedStart: r.bookedPeriod ? r.bookedPeriod.start.toISOString().slice(0, 10) : null,
     bookedEnd: r.bookedPeriod ? r.bookedPeriod.end.toISOString().slice(0, 10) : null,
@@ -335,6 +336,44 @@ export const wheelbaseBookingService = {
    * 60 days or later, since older finished trips do not change. Unchanged bookings are skipped with one database read
    * for the whole batch, and payments are fetched only for changed bookings that have money on them.
    */
+  /**
+   * Copies every booking's security deposit state from Wheelbase's deposit report, in one write. Needs the Reports
+   * permission; without it this quietly does nothing, so an older key keeps working.
+   */
+  async syncDeposits(now = new Date()): Promise<number | null> {
+    if (!wheelbaseApiConfigured()) return null;
+    let rows: Awaited<ReturnType<typeof wheelbaseApi.securityDeposits>>;
+    try {
+      rows = await wheelbaseApi.securityDeposits();
+    } catch (err) {
+      if (err instanceof WheelbaseApiError && err.status === 403) return null;
+      throw err;
+    }
+    if (!rows.length) return 0;
+    await WheelbaseReservationModel.bulkWrite(
+      rows.map((d) => ({
+        updateOne: {
+          filter: { _id: String(d.booking.id) },
+          update: {
+            $set: {
+              deposit: {
+                status: d.status,
+                amountCents: cents(d.amount),
+                claimedCents: cents(d.claimed_amount),
+                outstanding: d.outstanding,
+                overdue: d.overdue,
+                daysHeld: d.days_held,
+                readAt: now,
+              },
+            },
+          },
+        },
+      })),
+      { ordered: false },
+    );
+    return rows.length;
+  },
+
   async syncBookings(now = new Date()): Promise<{ bookings: number; changed: number; full: boolean } | null> {
     if (!wheelbaseApiConfigured()) return null;
     const state = await WheelbaseSyncStateModel.findById('wheelbase').select('lastBookingsFullAt').lean<{ lastBookingsFullAt?: Date }>();
