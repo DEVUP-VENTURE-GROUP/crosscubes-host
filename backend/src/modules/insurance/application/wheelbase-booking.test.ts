@@ -379,6 +379,22 @@ describe('security deposits', () => {
   });
 });
 
+describe('guest changes dates before approval', () => {
+  it('moves the guest’s own request to new dates in Wheelbase, and refuses a confirmed trip or someone else’s', async () => {
+    await wheelbaseBookingService.book(guestId, trip);
+    const s2 = ahead(30), e2 = ahead(33);
+    api.quote.mockResolvedValue({ dates: { start_date: s2, end_date: e2, duration_nights: 3 }, trip_details: { minimum_days: 1 } });
+    api.updateDates.mockResolvedValue(booking({ status: 'negotiating', start_date: s2, end_date: e2, updated_at: '2026-12-02T09:00:00Z' }));
+    const t = await wheelbaseBookingService.changeDates(guestId, '17000001', { start: s2, end: e2 });
+    expect(api.updateDates).toHaveBeenCalledWith(17000001, { start_date: s2, end_date: e2 });
+    expect(t).toMatchObject({ start: s2, end: e2, datesChanged: false });
+
+    await expect(wheelbaseBookingService.changeDates('someone-else', '17000001', { start: s2, end: e2 })).rejects.toThrow('not found');
+    await WheelbaseReservationModel.updateOne({ _id: '17000001' }, { $set: { state: 'active', status: 'imminent' } });
+    await expect(wheelbaseBookingService.changeDates(guestId, '17000001', { start: s2, end: e2 })).rejects.toMatchObject({ code: 'NOT_PENDING' });
+  });
+});
+
 describe('HQ analytics', () => {
   it('counts states, booked value, paid, refunded, share on CrossCubes, cities and requests per day, drafts apart', async () => {
     const paid = (total: number, refunded = 0) => ({ total: money(total), total_paid: money(total), balance: money(0), ...(refunded ? {} : {}) });

@@ -134,6 +134,16 @@ router.get(
 );
 
 router.post(
+  '/bookings/:id/dates',
+  authenticate,
+  bookLimiter,
+  validate({ params: bookingId, body: z.object({ start: day, end: day }) }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, await wheelbaseBookingService.changeDates(req.principal!.userId, req.params.id, req.body));
+  }),
+);
+
+router.post(
   '/bookings/:id/cancel',
   authenticate,
   bookLimiter,

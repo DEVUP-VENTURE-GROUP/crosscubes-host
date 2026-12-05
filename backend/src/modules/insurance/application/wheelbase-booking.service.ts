@@ -727,6 +727,31 @@ export const wheelbaseBookingService = {
     }
   },
 
+  /**
+   * The guest moves their own request to other dates before the hub approves it. Wheelbase re-prices it; confirmed
+   * trips cannot be changed through the API, so they are refused here with a clear reason.
+   */
+  async changeDates(userId: string, reservationId: string, input: { start: string; end: string }) {
+    assertConfigured();
+    assertTrip(input.start, input.end);
+    const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    if (!r) throw new NotFoundError('Booking');
+    if (r.state !== 'pending') throw new ConflictError('Only a request that has not been approved yet can change dates. Contact us to change a confirmed trip.', 'NOT_PENDING');
+    await assertMinimumStay(r.rentalId, { vehicleId: r.vehicleId ?? '', start: input.start, end: input.end });
+    let b: WbBooking;
+    try {
+      b = await wheelbaseApi.updateDates(Number(reservationId), { start_date: input.start, end_date: input.end });
+    } catch (err) {
+      return guestError(err, 'Your dates couldn’t be changed. Please try again.');
+    }
+    const { input: row, extra, valid } = fromApi(b);
+    const start = new Date(`${input.start}T12:00:00Z`);
+    const end = new Date(`${input.end}T12:00:00Z`);
+    // The new dates are the guest's own choice now, so they become what "dates changed in checkout" compares against.
+    if (valid) await wheelbaseReservationService.ingest(row, { ...extra, userId, bookedPeriod: { start, end } });
+    return (await this.mine(userId)).find((t) => t.id === reservationId) ?? null;
+  },
+
   /** The guest withdraws their own request or cancels their trip; Wheelbase applies the car's cancellation policy to any refund. */
   async cancelMine(userId: string, reservationId: string, reason?: string) {
     const r = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();

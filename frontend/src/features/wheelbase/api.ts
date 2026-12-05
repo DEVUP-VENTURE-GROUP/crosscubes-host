@@ -105,6 +105,7 @@ export const wheelbaseApi = {
   book: (body: TripChoice) => api.post<{ reservationId: string; checkoutUrl: string | null }>('/wheelbase/bookings', body),
   mine: () => api.get<WbTrip[]>('/wheelbase/bookings/mine'),
   documents: (id: string) => api.get<{ type: string; label: string; url: string }[]>(`/wheelbase/bookings/${encodeURIComponent(id)}/documents`),
+  changeDates: (id: string, start: string, end: string) => api.post<WbTrip | null>(`/wheelbase/bookings/${encodeURIComponent(id)}/dates`, { start, end }),
   cancel: (id: string, reason?: string) => api.post<{ state: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {}),
   payLink: (id: string) => api.post<{ checkoutUrl: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/pay-link`),
 };

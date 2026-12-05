@@ -7,6 +7,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api/types';
 import { cn } from '@/lib/utils/cn';
 import { wheelbaseApi, type WbTrip } from './api';
@@ -39,10 +40,37 @@ function TripDocuments({ id }: { id: string }) {
   );
 }
 
+/** A request's new dates, priced again by Wheelbase; only before the hub approves. */
+function ChangeDates({ t, onDone }: { t: WbTrip; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [start, setStart] = useState(t.start);
+  const [end, setEnd] = useState(t.end);
+  const today = new Date().toISOString().slice(0, 10);
+  const save = useMutation({
+    mutationFn: () => wheelbaseApi.changeDates(t.id, start, end),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['wb-trips'] }); onDone(); },
+  });
+  const valid = start >= today && end > start && (start !== t.start || end !== t.end);
+  return (
+    <form className="space-y-1.5 pt-1" onSubmit={(e) => { e.preventDefault(); if (valid) save.mutate(); }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="date" aria-label="New pickup date" min={today} value={start} onChange={(e) => setStart(e.target.value)} className="h-9 w-40" />
+        <span className="text-muted-foreground">→</span>
+        <Input type="date" aria-label="New return date" min={start || today} value={end} onChange={(e) => setEnd(e.target.value)} className="h-9 w-40" />
+        <Button type="submit" size="sm" loading={save.isPending} disabled={!valid}>Save dates</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>Cancel</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Wheelbase works out the new price; you’ll see it here and at checkout.</p>
+      {save.isError && <p role="alert" className="text-sm text-destructive">{save.error instanceof ApiError ? save.error.message : 'Your dates couldn’t be changed. Please try again.'}</p>}
+    </form>
+  );
+}
+
 export function WheelbaseTrips() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [openDocs, setOpenDocs] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const cancel = useMutation({
     mutationFn: (v: { id: string; reason?: string }) => wheelbaseApi.cancel(v.id, v.reason),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['wb-trips'] }),
@@ -130,12 +158,18 @@ export function WheelbaseTrips() {
                       Documents
                     </button>
                   )}
+                  {t.state === 'pending' && (
+                    <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" aria-expanded={editing === t.id} onClick={() => setEditing((e) => (e === t.id ? null : t.id))}>
+                      Change dates
+                    </button>
+                  )}
                   {(t.state === 'pending' || t.state === 'active') && (
                     <button type="button" className="font-medium text-muted-foreground underline-offset-2 hover:underline" disabled={cancel.isPending} onClick={() => void askCancel(t)}>
                       {t.checkoutOpen ? 'Discard' : t.state === 'pending' ? 'Withdraw request' : 'Cancel trip'}
                     </button>
                   )}
                 </div>
+                {editing === t.id && <ChangeDates t={t} onDone={() => setEditing(null)} />}
                 {openDocs === t.id && <TripDocuments id={t.id} />}
               </div>
               {t.canPay && (
