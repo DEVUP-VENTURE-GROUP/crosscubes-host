@@ -122,6 +122,7 @@ export class PlatformConfigService {
         enforceMinAge: true,
         autoLink: false,
         importListings: true,
+        instantBook: true,
         syncMinutes: 15,
         calendarDays: 180,
         missingGraceHours: 48,

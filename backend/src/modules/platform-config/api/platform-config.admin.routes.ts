@@ -62,6 +62,7 @@ router.put(
           enforceMinAge: z.boolean().optional(),
           autoLink: z.boolean().optional(),
           importListings: z.boolean().optional(),
+          instantBook: z.boolean().optional(),
           syncMinutes: z.number().int().min(5).max(1440).optional(),
           calendarDays: z.number().int().min(30).max(365).optional(),
           missingGraceHours: z.number().int().min(1).max(720).optional(),

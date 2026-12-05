@@ -174,6 +174,7 @@ export const wheelbaseInsuranceService = {
       await this.syncFleet(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase fleet read failed'));
       try {
         out.bookings = (await wheelbaseBookingService.syncBookings(now))?.bookings ?? null;
+        await wheelbaseBookingService.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
         // Deposits come from a separate report, so a failure there never holds back the bookings read.
         await wheelbaseBookingService.syncDeposits(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase deposits read failed'));
         await wheelbaseClaimService.remindDue(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase claim reminders failed'));
@@ -310,6 +311,7 @@ export const wheelbaseInsuranceService = {
         enforceMinAge: cfg.enforceMinAge,
         autoLink: cfg.autoLink,
         importListings: cfg.importListings,
+        instantBook: cfg.instantBook,
         syncMinutes: cfg.syncMinutes,
         calendarDays: cfg.calendarDays,
         missingGraceHours: cfg.missingGraceHours,

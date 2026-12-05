@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils/cn';
 import { wheelbaseApi, type WbTrip } from './api';
 
 const STATE: Record<WbTrip['state'], { label: string; tone: string; next: string }> = {
-  pending: { label: 'Requested', tone: 'bg-warning/15 text-warning', next: 'Finish checkout on Wheelbase if you haven’t, then we’ll confirm your trip.' },
+  pending: { label: 'Requested', tone: 'bg-warning/15 text-warning', next: 'Finish checkout on Wheelbase if you haven’t. Your trip confirms as soon as checkout is done.' },
   active: { label: 'Confirmed', tone: 'bg-success/15 text-success', next: 'You’re booked. Pickup details and your rental agreement are in your Wheelbase emails.' },
   completed: { label: 'Completed', tone: 'bg-muted text-muted-foreground', next: 'Thanks for riding with CrossCubes.' },
   cancelled: { label: 'Cancelled', tone: 'bg-muted text-muted-foreground', next: 'This booking is closed.' },

@@ -663,3 +663,64 @@ describe('staff answering a request', () => {
     expect(api.transition).not.toHaveBeenCalled();
   });
 });
+
+describe('instant booking for guests who book on CrossCubes', () => {
+  const seedOurs = () =>
+    WheelbaseReservationModel.create({
+      _id: '17000001', rentalId: 504956, vehicleId: 'car-1', hubId: 'hou', status: 'draft', state: 'pending', userId: guestId,
+      period: { start: new Date('2026-12-10T12:00:00Z'), end: new Date('2026-12-12T12:00:00Z') }, acceptedTerms: { version: TERMS, acceptedAt: NOW },
+    });
+  const requests = () => emitted.filter((e) => e.name === EVENTS.WHEELBASE_REQUEST_RECEIVED);
+
+  it('approves the booking once checkout is done, without asking the city, and only once', async () => {
+    await seedOurs();
+    api.listBookings.mockResolvedValue([booking()]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(requests()).toHaveLength(0);
+
+    api.transition.mockResolvedValue(booking({ status: 'approved' }));
+    api.getBooking.mockResolvedValue(booking({ status: 'approved', updated_at: '2026-12-01T16:00:00Z' }));
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(1);
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'approve', { notify: true });
+    expect(await WheelbaseReservationModel.findById('17000001').lean()).toMatchObject({ state: 'active', instantTriedAt: NOW });
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
+    expect(api.transition).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an unfinished checkout alone', async () => {
+    await seedOurs();
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
+    expect(api.transition).not.toHaveBeenCalled();
+    expect((await WheelbaseReservationModel.findById('17000001').lean())!.instantTriedAt).toBeUndefined();
+  });
+
+  it('hands the booking to the city when Wheelbase refuses, and does not try again', async () => {
+    await seedOurs();
+    api.listBookings.mockResolvedValue([booking()]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    api.transition.mockRejectedValue(new WheelbaseApiError(422, 'Dates are no longer available'));
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0].payload).toMatchObject({ reservationId: '17000001', hubId: 'hou', from: '2026-12-10' });
+    await wheelbaseBookingService.instantApprove(NOW);
+    expect(api.transition).toHaveBeenCalledTimes(1);
+  });
+
+  it('never approves bookings made directly in Wheelbase, and asks the city when instant booking is off', async () => {
+    api.listBookings.mockResolvedValue([booking()]);
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(requests()).toHaveLength(1);
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
+    expect(api.transition).not.toHaveBeenCalled();
+
+    await clearTestDb();
+    emitted.length = 0;
+    const real = await platformConfigService.get();
+    jest.spyOn(platformConfigService, 'get').mockResolvedValue({ ...real, insurance: { ...real.insurance, instantBook: false } });
+    await VehicleModel.collection.insertOne({ _id: 'car-1' as never, hubId: 'hou', location: { type: 'Point', coordinates: [-95.36, 29.76] }, year: 2024, make: 'Buick', model: 'Envista', status: 'listed', deletedAt: null, wheelbase: { rentalId: 504956, name: 'Envista', linkedBy: 'import', insuranceState: 'approved', found: true } });
+    await seedOurs();
+    await wheelbaseBookingService.syncBookings(NOW);
+    expect(requests()).toHaveLength(1);
+    expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
+  });
+});

@@ -78,6 +78,7 @@ const withFlows = (money: WheelbaseMoney | undefined, flows: { refundedCents?: n
 const FULL_READ_MS = 24 * 3_600_000;
 const BOOKED = new Set(['active', 'completed']);
 // Opening My bookings or the hub list re-reads open bookings straight from Wheelbase, bounded so a page view stays cheap.
+const INSTANT_MAX = 25;
 const LIVE_MAX = 10;
 const LIVE_EVERY_MS = 60_000;
 const LIVE_CONCURRENCY = 2;
@@ -677,7 +678,36 @@ export const wheelbaseBookingService = {
       }
       await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { checkedAt: now } });
     });
+    if (due.length) await this.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
     return due.length;
+  },
+
+  /**
+   * Approves bookings guests finished on CrossCubes, so they are confirmed without waiting for the city. Each is
+   * tried once; anything Wheelbase or our checks refuse (dates taken, a 0-hour trip) goes to the city as a request.
+   */
+  async instantApprove(now = new Date()): Promise<number> {
+    if (!wheelbaseApiConfigured() || !(await platformConfigService.get()).insurance.instantBook) return 0;
+    const due = await WheelbaseReservationModel.find({ state: 'pending', 'acceptedTerms.acceptedAt': { $exists: true }, instantTriedAt: { $exists: false }, 'period.end': { $gt: now } })
+      .sort({ 'period.start': 1 })
+      .limit(INSTANT_MAX)
+      .select('_id status hubId vehicleId listingName period renterName')
+      .lean<Pick<WheelbaseReservationDoc, '_id' | 'status' | 'hubId' | 'vehicleId' | 'listingName' | 'period' | 'renterName'>[]>();
+    let approved = 0;
+    for (const r of due) {
+      if (isDraft(r.status)) continue;
+      // The claim makes a sync and a page refresh running together approve a booking only once.
+      const claim = await WheelbaseReservationModel.updateOne({ _id: r._id, instantTriedAt: { $exists: false } }, { $set: { instantTriedAt: now } });
+      if (!claim.modifiedCount) continue;
+      try {
+        await this.act(r._id, 'approve');
+        approved += 1;
+      } catch (err) {
+        logger.warn({ reservationId: r._id, err: (err as Error).message }, 'wheelbase instant approve refused; the city answers it');
+        wheelbaseReservationService.alertRequest(r);
+      }
+    }
+    return approved;
   },
 
   async mine(userId: string) {

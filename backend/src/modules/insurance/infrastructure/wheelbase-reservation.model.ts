@@ -48,6 +48,8 @@ export interface WheelbaseReservationDoc {
   mileage?: { out: number; in: number; used: number };
   /** The dates the guest picked on CrossCubes; Wheelbase's checkout lets them be edited afterwards. */
   bookedPeriod?: { start: Date; end: Date };
+  /** When CrossCubes tried to approve this booking itself; tried once, then the hub answers. */
+  instantTriedAt?: Date;
   /** Set once CrossCubes has tried moving a same-day return to the next day, so it is never retried in a loop. */
   sameDayFixAt?: Date;
   /**
@@ -114,6 +116,7 @@ const schema = new Schema<WheelbaseReservationDoc>(
     },
     deposit: { status: String, amountCents: Number, claimedCents: Number, outstanding: Boolean, overdue: Boolean, daysHeld: Number, readAt: Date },
     bookedPeriod: { start: Date, end: Date },
+    instantTriedAt: Date,
     times: { start: String, end: String },
     mileage: { out: Number, in: Number, used: Number },
     sameDayFixAt: Date,

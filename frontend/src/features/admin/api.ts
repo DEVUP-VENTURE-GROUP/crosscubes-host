@@ -192,6 +192,7 @@ export interface PlatformConfig {
     enforceMinAge: boolean;
     autoLink?: boolean;
     importListings?: boolean;
+    instantBook?: boolean;
     syncMinutes?: number;
     calendarDays?: number;
     missingGraceHours?: number;
@@ -486,7 +487,7 @@ export interface WheelbaseReservationRow {
 
 export interface WheelbaseOverview {
   dealerId: string;
-  settings: { requireApproved: boolean; enforceMinAge: boolean; autoLink: boolean; importListings: boolean; syncMinutes: number; calendarDays: number; missingGraceHours: number; staleAlertHours: number };
+  settings: { requireApproved: boolean; enforceMinAge: boolean; autoLink: boolean; importListings: boolean; instantBook: boolean; syncMinutes: number; calendarDays: number; missingGraceHours: number; staleAlertHours: number };
   /** True when the server holds a Wheelbase Partner API key. */
   apiConfigured: boolean;
   sync: { lastRunAt?: string; lastOkAt?: string; lastError?: 'not_set_up' | 'unreachable'; lastResult?: WheelbaseSyncResult; fleet?: { at: string; total: number; published: number; unpublished: { id: number; name: string; location?: string; days?: number }[] } | null } | null;

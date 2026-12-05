@@ -4,6 +4,7 @@ import { HubModel } from '../../hubs/infrastructure/hub.model';
 import { availabilityService } from '../../availability/application/availability.service';
 import { notificationService } from '../../notifications/application/notification.service';
 import { emit } from '../../../shared/events/event-bus';
+import { platformConfigService } from '../../platform-config/application/platform-config.service';
 import { EVENTS } from '../../../core/events/event-names';
 import {
   WheelbaseReservationModel,
@@ -165,17 +166,28 @@ export const wheelbaseReservationService = {
     const fresh = !extra.sourceCreatedAt || now.getTime() - extra.sourceCreatedAt.getTime() < FRESH_MS;
     // Staff hear about a request once the guest has submitted it, not while checkout is still open.
     if (fresh && state === 'pending' && !isDraft(input.status) && (!existing || isDraft(existing.status))) {
-      emit(EVENTS.WHEELBASE_REQUEST_RECEIVED, input.reservationId, {
-        reservationId: input.reservationId,
-        hubId: vehicle?.hubId,
-        car: extra.listingName ?? (vehicle ? [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') : `listing ${rentalId}`),
-        from: input.from.toISOString().slice(0, 10),
-        to: input.to.toISOString().slice(0, 10),
-        renterName: input.renterName,
-      });
+      // A CrossCubes booking is approved by instantApprove; the hub hears only if that fails.
+      const instant = !!(existing?.acceptedTerms || extra.terms) && (await platformConfigService.get()).insurance.instantBook;
+      if (!instant) this.alertRequest({ _id: input.reservationId, hubId: vehicle?.hubId, listingName: extra.listingName, period: { start: input.from, end: input.to }, renterName: input.renterName }, vehicle, rentalId);
     }
     if (vehicle && fresh && state === 'active' && (!existing || existing.state === 'pending')) await this.tellCity(vehicle, input);
     return { reservationId: input.reservationId, state, linked: !!vehicle };
+  },
+
+  /** Tells the city a request is waiting for its answer. */
+  alertRequest(
+    r: { _id: string; hubId?: string; listingName?: string; period: { start: Date; end: Date }; renterName?: string },
+    vehicle?: { make?: string; model?: string; year?: number } | null,
+    rentalId?: number,
+  ): void {
+    emit(EVENTS.WHEELBASE_REQUEST_RECEIVED, r._id, {
+      reservationId: r._id,
+      hubId: r.hubId,
+      car: r.listingName ?? (vehicle ? [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') : `listing ${rentalId ?? ''}`.trim()),
+      from: new Date(r.period.start).toISOString().slice(0, 10),
+      to: new Date(r.period.end).toISOString().slice(0, 10),
+      renterName: r.renterName,
+    });
   },
 
   async tellCity(vehicle: { hubId?: string; make?: string; model?: string; year?: number }, input: WheelbaseReservationInput): Promise<void> {

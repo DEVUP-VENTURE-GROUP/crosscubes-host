@@ -308,6 +308,8 @@ export interface PlatformConfigDoc {
     autoLink: boolean;
     /** Every listing in the Wheelbase account becomes a CrossCubes car in the city that covers it. */
     importListings: boolean;
+    /** A booking a guest finishes on CrossCubes is approved at once; the hub answers only those Wheelbase refuses. */
+    instantBook: boolean;
     /** How often listings, insurance and booked dates are read from Wheelbase. */
     syncMinutes: number;
     /** How many days ahead each car's booked dates are copied from Wheelbase. */
@@ -688,6 +690,7 @@ const schema = new Schema<PlatformConfigDoc>(
       enforceMinAge: { type: Boolean, default: true },
       autoLink: { type: Boolean, default: false },
       importListings: { type: Boolean, default: true },
+      instantBook: { type: Boolean, default: true },
       syncMinutes: { type: Number, default: 15 },
       calendarDays: { type: Number, default: 180 },
       missingGraceHours: { type: Number, default: 48 },
