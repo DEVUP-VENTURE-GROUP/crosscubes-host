@@ -144,6 +144,17 @@ router.post(
   }),
 );
 
+// The guest's page asks while they finish checkout in Wheelbase's tab; Wheelbase can't send them back to us.
+router.get(
+  '/bookings/:id/live',
+  authenticate,
+  validate({ params: bookingId }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    sendSuccess(res, await wheelbaseBookingService.live(req.principal!.userId, req.params.id));
+  }),
+);
+
 // More days on a confirmed trip: what the calendar allows, the price, and the extra-days booking or the ask to the city.
 router.get(
   '/bookings/:id/extend',

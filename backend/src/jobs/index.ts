@@ -16,6 +16,7 @@ import { reviewService } from '../modules/reviews/application/review.service';
 import { platformConfigService } from '../modules/platform-config/application/platform-config.service';
 import { acquireJobLease } from './job-lease.model';
 import { notificationService } from '../modules/notifications/application/notification.service';
+import { wheelbaseBookingService } from '../modules/insurance/application/wheelbase-booking.service';
 import { wheelbaseInsuranceService } from '../modules/insurance/application/wheelbase-insurance.service';
 import { returnWatchService } from '../modules/trips/application/return-watch.service';
 import { assetPartnerOfferService } from '../modules/asset-partners/application/asset-partner-offer.service';
@@ -153,6 +154,12 @@ const JOBS: JobDef[] = [
     name: 'wheelbase-insurance',
     everyMs: 5 * MIN,
     run: async () => wheelbaseInsuranceService.syncIfDue().catch((err) => ({ error: (err as Error).message })),
+  },
+  {
+    // Wheelbase has no webhooks and never sends guests back, so open checkouts are re-read every minute and confirmed.
+    name: 'wheelbase-checkouts',
+    everyMs: MIN,
+    run: async () => ({ checked: await wheelbaseBookingService.watchCheckouts().catch(() => 0) }),
   },
   {
     // An email or push that failed for a passing reason (mail server busy, network) is sent again.

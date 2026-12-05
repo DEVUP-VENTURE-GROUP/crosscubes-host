@@ -97,6 +97,26 @@ export function priceBeforeProtection(q: WbQuote): number {
   return carLines.reduce((sum, l) => sum + l.amount.value + (l.tax_amount?.value ?? 0), 0) - q.totals.discount.value;
 }
 
+/** Opens a tab during the click itself, so browsers allow it; Wheelbase's checkout loads there once its link arrives. */
+export function openCheckoutTab(): Window | null {
+  const tab = window.open('', '_blank');
+  if (!tab) return null;
+  tab.opener = null;
+  tab.document.title = 'Opening Wheelbase checkout…';
+  tab.document.body.innerHTML = '<p style="font-family:system-ui,sans-serif;padding:24px">Opening Wheelbase checkout…</p>';
+  return tab;
+}
+
+/** Wheelbase can't send guests back to us, so checkout runs in its own tab while this one waits on My bookings. */
+export function goToCheckout(tab: Window | null, url: string, reservationId: string): void {
+  if (tab && !tab.closed) {
+    tab.location.href = url;
+    window.location.assign(`/bookings?waiting=${encodeURIComponent(reservationId)}`);
+  } else {
+    window.location.assign(url);
+  }
+}
+
 export interface ExtendOptions { canExtend: boolean; reason: string | null; currentEnd: string; latestEnd: string | null }
 
 export interface TripChoice {
@@ -123,5 +143,6 @@ export const wheelbaseApi = {
   extendQuote: (id: string, end: string) => api.get<WbQuote>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend/quote`, { end }),
   extend: (id: string, end: string, acceptedTermsVersion: string) => api.post<{ mode: 'booking' | 'hub'; reservationId: string; checkoutUrl: string | null }>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend`, { end, acceptedTermsVersion }),
   withdrawExtension: (id: string) => api.delete<{ withdrawn: true }>(`/wheelbase/bookings/${encodeURIComponent(id)}/extend`),
+  live: (id: string) => api.get<WbTrip>(`/wheelbase/bookings/${encodeURIComponent(id)}/live`),
   payLink: (id: string) => api.post<{ checkoutUrl: string }>(`/wheelbase/bookings/${encodeURIComponent(id)}/pay-link`),
 };

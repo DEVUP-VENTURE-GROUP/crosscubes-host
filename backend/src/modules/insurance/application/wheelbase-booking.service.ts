@@ -79,6 +79,10 @@ const FULL_READ_MS = 24 * 3_600_000;
 const BOOKED = new Set(['active', 'completed']);
 // Opening My bookings or the hub list re-reads open bookings straight from Wheelbase, bounded so a page view stays cheap.
 const INSTANT_MAX = 25;
+const WATCH_DAYS = 3;
+const WATCH_MAX = 20;
+const WATCH_EVERY_MS = 50_000;
+const LIVE_POLL_MS = 5_000;
 const LIVE_MAX = 10;
 const LIVE_EVERY_MS = 60_000;
 const LIVE_CONCURRENCY = 2;
@@ -664,25 +668,60 @@ export const wheelbaseBookingService = {
       .limit(LIVE_MAX)
       .select('_id userId money')
       .lean<Pick<WheelbaseReservationDoc, '_id' | 'userId' | 'money'>[]>();
-    await mapLimit(due, LIVE_CONCURRENCY, async (r) => {
-      try {
-        const b = await wheelbaseApi.getBooking(Number(r._id));
-        const { input, extra, valid } = fromApi(b);
-        if (valid) {
-          const paid = (extra.money?.paidCents ?? 0) > 0;
-          const money = withFlows(extra.money, await moneyFlows(r._id, paid, r.money));
-          await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
-          // Who may drive is only worth reading once the guest has submitted checkout.
-          if (!isDraft(input.status)) await readDrivers(r._id, now).catch((err: Error) => logger.warn({ reservationId: r._id, err: err.message }, 'wheelbase drivers read failed'));
-        }
-      } catch (err) {
-        // A slow or failing Wheelbase never blocks the page; the scheduled read catches up.
-        logger.warn({ reservationId: r._id, err: (err as Error).message }, 'wheelbase live refresh failed');
-      }
-      await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { checkedAt: now } });
-    });
+    await mapLimit(due, LIVE_CONCURRENCY, (r) => this.reread(r, now));
     if (due.length) await this.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
     return due.length;
+  },
+
+  /** Every minute: re-reads checkouts guests opened in the last days, so a guest who never comes back is still confirmed quickly. */
+  async watchCheckouts(now = new Date()): Promise<number> {
+    if (!wheelbaseApiConfigured()) return 0;
+    const due = await WheelbaseReservationModel.find({
+      state: 'pending',
+      'acceptedTerms.acceptedAt': { $gte: new Date(now.getTime() - WATCH_DAYS * 86_400_000) },
+      'period.end': { $gt: now },
+      $or: [{ checkedAt: { $exists: false } }, { checkedAt: { $lt: new Date(now.getTime() - WATCH_EVERY_MS) } }],
+    })
+      .sort({ 'acceptedTerms.acceptedAt': -1 })
+      .limit(WATCH_MAX)
+      .select('_id userId money')
+      .lean<Pick<WheelbaseReservationDoc, '_id' | 'userId' | 'money'>[]>();
+    await mapLimit(due, LIVE_CONCURRENCY, (r) => this.reread(r, now));
+    if (due.length) await this.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
+    return due.length;
+  },
+
+  /** One booking read straight from Wheelbase, at most every few seconds, for the guest waiting on our page during checkout. */
+  async live(userId: string, reservationId: string, now = new Date()) {
+    const r = await WheelbaseReservationModel.findOneAndUpdate(
+      { _id: reservationId, userId, $or: [{ checkedAt: { $exists: false } }, { checkedAt: { $lt: new Date(now.getTime() - LIVE_POLL_MS) } }] },
+      { $set: { checkedAt: now } },
+      { new: false },
+    ).select('_id userId money state').lean<Pick<WheelbaseReservationDoc, '_id' | 'userId' | 'money' | 'state'>>();
+    if (r && r.state === 'pending' && wheelbaseApiConfigured()) {
+      await this.reread(r, now);
+      await this.instantApprove(now).catch((err: Error) => logger.warn({ err: err.message }, 'wheelbase instant approve failed'));
+    }
+    const row = await WheelbaseReservationModel.findOne({ _id: reservationId, userId }).lean<WheelbaseReservationDoc>();
+    if (!row) throw new NotFoundError('Booking');
+    const car = row.vehicleId ? await VehicleModel.findById(row.vehicleId).select('photos make model year').lean<Pick<VehicleDoc, '_id' | 'photos' | 'make' | 'model' | 'year'>>() : null;
+    return guestView(row, car ?? undefined);
+  },
+
+  /** Re-reads one booking from Wheelbase and stores it; a failure leaves the last reading for the next try. */
+  async reread(r: Pick<WheelbaseReservationDoc, '_id' | 'userId' | 'money'>, now = new Date()): Promise<void> {
+    try {
+      const b = await wheelbaseApi.getBooking(Number(r._id));
+      const { input, extra, valid } = fromApi(b);
+      if (valid) {
+        const money = withFlows(extra.money, await moneyFlows(r._id, (extra.money?.paidCents ?? 0) > 0, r.money));
+        await wheelbaseReservationService.ingest(input, { ...extra, money, ...(r.userId ? { userId: r.userId } : {}) }, now);
+        if (!isDraft(input.status)) await readDrivers(r._id, now).catch((err: Error) => logger.warn({ reservationId: r._id, err: err.message }, 'wheelbase drivers read failed'));
+      }
+    } catch (err) {
+      logger.warn({ reservationId: r._id, err: (err as Error).message }, 'wheelbase booking re-read failed');
+    }
+    await WheelbaseReservationModel.updateOne({ _id: r._id }, { $set: { checkedAt: now } });
   },
 
   /**

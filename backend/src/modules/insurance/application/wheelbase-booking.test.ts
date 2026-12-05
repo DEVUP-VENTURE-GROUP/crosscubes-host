@@ -724,3 +724,42 @@ describe('instant booking for guests who book on CrossCubes', () => {
     expect(await wheelbaseBookingService.instantApprove(NOW)).toBe(0);
   });
 });
+
+describe('guests who finish checkout on Wheelbase and never come back', () => {
+  const seed = (acceptedAt = NOW) =>
+    WheelbaseReservationModel.create({
+      _id: '17000001', rentalId: 504956, vehicleId: 'car-1', hubId: 'hou', status: 'draft', state: 'pending', userId: guestId,
+      period: { start: new Date('2026-12-10T12:00:00Z'), end: new Date('2026-12-12T12:00:00Z') }, acceptedTerms: { version: TERMS, acceptedAt },
+    });
+
+  it('re-reads open checkouts every minute and confirms the paid ones', async () => {
+    await seed();
+    api.getBooking.mockResolvedValue(booking({ status: 'negotiating', updated_at: '2026-12-01T15:30:00Z' }));
+    api.transition.mockResolvedValue(booking({ status: 'approved' }));
+    expect(await wheelbaseBookingService.watchCheckouts(NOW)).toBe(1);
+    expect(api.transition).toHaveBeenCalledWith(17000001, 'approve', { notify: true });
+
+    api.getBooking.mockClear();
+    expect(await wheelbaseBookingService.watchCheckouts(new Date(NOW.getTime() + 20_000))).toBe(0);
+    expect(api.getBooking).not.toHaveBeenCalled();
+  });
+
+  it('leaves old abandoned checkouts to the regular read', async () => {
+    await seed(new Date(NOW.getTime() - 5 * 86_400_000));
+    expect(await wheelbaseBookingService.watchCheckouts(NOW)).toBe(0);
+  });
+
+  it('answers the waiting page from Wheelbase, at most every few seconds, and only for the guest’s own booking', async () => {
+    await seed();
+    api.getBooking.mockResolvedValue(booking({ status: 'negotiating', updated_at: '2026-12-01T15:30:00Z' }));
+    api.transition.mockResolvedValue(booking({ status: 'approved' }));
+    const first = await wheelbaseBookingService.live(guestId, '17000001', NOW);
+    expect(first).toMatchObject({ id: '17000001', checkoutOpen: false });
+    expect(api.getBooking).toHaveBeenCalledTimes(2);
+
+    api.getBooking.mockClear();
+    await wheelbaseBookingService.live(guestId, '17000001', new Date(NOW.getTime() + 2_000));
+    expect(api.getBooking).not.toHaveBeenCalled();
+    await expect(wheelbaseBookingService.live('someone-else', '17000001', NOW)).rejects.toThrow('not found');
+  });
+});

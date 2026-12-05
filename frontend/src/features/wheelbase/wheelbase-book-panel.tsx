@@ -14,7 +14,7 @@ import { usePlatformConfig, leadMinutes, bookingsOpen } from '@/features/platfor
 import { TripDatesField } from '@/features/vehicles/components/trip-dates-field';
 import { accountApi } from '@/features/account/api';
 import { ContactStep } from '@/features/account/booking-readiness';
-import { wheelbaseApi, priceBeforeProtection, type TripChoice, type WbDeliveryAddress } from './api';
+import { wheelbaseApi, priceBeforeProtection, openCheckoutTab, goToCheckout, type TripChoice, type WbDeliveryAddress } from './api';
 
 const day = (iso: string) => (iso ? iso.slice(0, 10) : '');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -99,12 +99,13 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
     (['firstName', 'lastName', 'phone'] as const).filter((k) => needs[k] && guest[k].trim()).map((k) => [k, guest[k].trim()]),
   );
   const book = useMutation({
-    mutationFn: () => wheelbaseApi.book({ ...choice, ...(Object.keys(guestPatch).length ? { guest: guestPatch } : {}) }),
+    mutationFn: (_tab: Window | null) => wheelbaseApi.book({ ...choice, ...(Object.keys(guestPatch).length ? { guest: guestPatch } : {}) }),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['me'] }),
-    onSuccess: (r) => {
-      if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
-      else setSent(r.reservationId);
+    onSuccess: (r, tab) => {
+      if (r.checkoutUrl) goToCheckout(tab, r.checkoutUrl, r.reservationId);
+      else { tab?.close(); setSent(r.reservationId); }
     },
+    onError: (_e, tab) => tab?.close(),
   });
 
   const onBook = () => {
@@ -113,7 +114,7 @@ export function WheelbaseBookPanel({ vehicleId, advanceNoticeHours, initialStart
       router.push(`/login?next=${encodeURIComponent(back)}`);
       return;
     }
-    book.mutate();
+    book.mutate(openCheckoutTab());
   };
 
   const err = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');

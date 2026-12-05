@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText } from 'lucide-react';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api/types';
 import { cn } from '@/lib/utils/cn';
 import { usePlatformConfig } from '@/features/platform/config';
-import { wheelbaseApi, priceBeforeProtection, type WbTrip } from './api';
+import { wheelbaseApi, priceBeforeProtection, openCheckoutTab, goToCheckout, type WbTrip } from './api';
 
 const STATE: Record<WbTrip['state'], { label: string; tone: string; next: string }> = {
   pending: { label: 'Requested', tone: 'bg-warning/15 text-warning', next: 'Finish checkout on Wheelbase if you haven’t. Your trip confirms as soon as checkout is done.' },
@@ -87,12 +87,13 @@ function ExtendTrip({ t, onDone }: { t: WbTrip; onDone: () => void }) {
   const valid = !!latest && end > t.end && end <= latest;
   const quote = useQuery({ queryKey: ['wb-extend-quote', t.id, end], queryFn: () => wheelbaseApi.extendQuote(t.id, end), enabled: valid });
   const go = useMutation({
-    mutationFn: () => wheelbaseApi.extend(t.id, end, terms?.termsVersion ?? ''),
-    onSuccess: (r) => {
+    mutationFn: (_tab: Window | null) => wheelbaseApi.extend(t.id, end, terms?.termsVersion ?? ''),
+    onSuccess: (r, tab) => {
       void qc.invalidateQueries({ queryKey: ['wb-trips'] });
-      if (r.checkoutUrl) window.location.assign(r.checkoutUrl);
-      else onDone();
+      if (r.checkoutUrl) goToCheckout(tab, r.checkoutUrl, r.reservationId);
+      else { tab?.close(); onDone(); }
     },
+    onError: (_e, tab) => tab?.close(),
   });
   const usd = (c: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: t.currency || 'USD' }).format(c / 100);
 
@@ -100,7 +101,7 @@ function ExtendTrip({ t, onDone }: { t: WbTrip; onDone: () => void }) {
   if (opts.isError) return <p className="text-sm text-destructive">{opts.error instanceof ApiError ? opts.error.message : 'The car’s calendar couldn’t be read. Please try again.'}</p>;
   if (!opts.data?.canExtend || !latest) return <p className="text-sm text-muted-foreground">{opts.data?.reason ?? 'This trip can’t be extended.'}</p>;
   return (
-    <form className="space-y-2 pt-1" onSubmit={(e) => { e.preventDefault(); if (valid && agreed) go.mutate(); }}>
+    <form className="space-y-2 pt-1" onSubmit={(e) => { e.preventDefault(); if (valid && agreed) go.mutate(openCheckoutTab()); }}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">New return</span>
         <Input type="date" aria-label="New return date" min={new Date(Date.parse(`${t.end}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)} max={latest} value={end} onChange={(e) => setEnd(e.target.value)} className="h-9 w-40" />
@@ -127,12 +128,72 @@ function ExtendTrip({ t, onDone }: { t: WbTrip; onDone: () => void }) {
   );
 }
 
+const WAIT_MS = 30 * 60_000;
+
+/** Shown while the guest finishes checkout in Wheelbase's tab; asks Wheelbase every few seconds and says when the trip is booked. */
+function CheckoutWatch({ id, onClose }: { id: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [since] = useState(() => Date.now());
+  const live = useQuery({
+    queryKey: ['wb-live', id],
+    queryFn: () => wheelbaseApi.live(id),
+    refetchInterval: (q) => (q.state.data?.state === 'active' || q.state.data?.state === 'cancelled' || Date.now() - since > WAIT_MS ? false : 5_000),
+    refetchIntervalInBackground: true,
+  });
+  const t = live.data;
+  useEffect(() => {
+    if (t && !t.checkoutOpen) void qc.invalidateQueries({ queryKey: ['wb-trips'] });
+  }, [t?.state, t?.checkoutOpen, qc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reopen = useMutation({
+    mutationFn: (tab: Window | null) => wheelbaseApi.payLink(id).then((r) => ({ ...r, tab })),
+    onSuccess: (r) => { if (r.tab && !r.tab.closed) r.tab.location.href = r.checkoutUrl; else window.location.assign(r.checkoutUrl); },
+    onError: (_e, tab) => tab?.close(),
+  });
+
+  const done = t?.state === 'active';
+  const closed = t?.state === 'cancelled';
+  return (
+    <div role="status" aria-live="polite" className={cn('flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm', done ? 'border-success/40 bg-success/10' : closed ? 'border-border bg-muted' : 'border-primary/30 bg-primary/5')}>
+      <div className="min-w-0 flex-1">
+        {done ? (
+          <>
+            <p className="font-semibold text-success">You’re booked! Trip #{id} is confirmed.</p>
+            <p className="text-muted-foreground">Wheelbase emails your receipt and rental agreement. Finish the driver’s licence check from that email before pickup. You can close the Wheelbase tab.</p>
+          </>
+        ) : closed ? (
+          <p className="font-semibold">This booking was closed in Wheelbase. Start a new one from the car’s page.</p>
+        ) : t && !t.checkoutOpen ? (
+          <p className="font-semibold">Checkout received. Confirming your trip…</p>
+        ) : (
+          <>
+            <p className="font-semibold">Finish checkout in the Wheelbase tab</p>
+            <p className="text-muted-foreground">Choose protection, sign and pay there. This page updates by itself the moment you’re booked.</p>
+          </>
+        )}
+      </div>
+      {!done && !closed && (
+        <Button size="sm" variant="outline" loading={reopen.isPending} onClick={() => reopen.mutate(openCheckoutTab())}>Open checkout again</Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={onClose}>{done ? 'Close' : 'Hide'}</Button>
+    </div>
+  );
+}
+
 export function WheelbaseTrips() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [openDocs, setOpenDocs] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [extending, setExtending] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<string | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('waiting');
+    if (id && /^\d{1,20}$/.test(id)) setWaiting(id);
+  }, []);
+  const closeWaiting = () => {
+    setWaiting(null);
+    window.history.replaceState(null, '', window.location.pathname);
+  };
   const withdrawExt = useMutation({
     mutationFn: (id: string) => wheelbaseApi.withdrawExtension(id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['wb-trips'] }),
@@ -154,19 +215,21 @@ export function WheelbaseTrips() {
   };
   const trips = useQuery({ queryKey: ['wb-trips'], queryFn: wheelbaseApi.mine, staleTime: 30_000 });
   const pay = useMutation({
-    mutationFn: (id: string) => wheelbaseApi.payLink(id),
-    onSuccess: (r) => window.location.assign(r.checkoutUrl),
+    mutationFn: (v: { id: string; tab: Window | null }) => wheelbaseApi.payLink(v.id),
+    onSuccess: (r, v) => goToCheckout(v.tab, r.checkoutUrl, v.id),
+    onError: (_e, v) => v.tab?.close(),
   });
 
   if (trips.isLoading) return <Skeleton className="h-28 w-full" />;
-  if (!trips.data?.length) return null;
+  if (!trips.data?.length && !waiting) return null;
 
   return (
     <section aria-labelledby="wb-trips" className="space-y-3">
       <h2 id="wb-trips" className="text-lg font-semibold">Booked on CrossCubes</h2>
+      {waiting && <CheckoutWatch id={waiting} onClose={closeWaiting} />}
       {cancel.isError && <p role="alert" className="text-sm text-destructive">{cancel.error instanceof ApiError ? cancel.error.message : 'The booking couldn’t be cancelled. Please try again.'}</p>}
       {pay.isError && <p role="alert" className="text-sm text-destructive">{pay.error instanceof ApiError ? pay.error.message : 'The payment page couldn’t be opened. Please try again.'}</p>}
-      {trips.data.map((t) => {
+      {(trips.data ?? []).map((t) => {
         const s = t.checkoutOpen ? { label: 'Checkout not finished', tone: 'bg-muted text-muted-foreground', next: 'Nothing is booked or charged yet. Continue checkout on Wheelbase to request the car.' } : STATE[t.state];
         return (
           <Card key={t.id}>
@@ -255,7 +318,7 @@ export function WheelbaseTrips() {
                 {openDocs === t.id && <TripDocuments id={t.id} />}
               </div>
               {t.canPay && (
-                <Button className="self-center" size="sm" loading={pay.isPending && pay.variables === t.id} onClick={() => pay.mutate(t.id)}>
+                <Button className="self-center" size="sm" loading={pay.isPending && pay.variables?.id === t.id} onClick={() => pay.mutate({ id: t.id, tab: openCheckoutTab() })}>
                   {t.state === 'pending' ? 'Continue checkout' : 'Pay balance'}
                 </Button>
               )}
